@@ -414,6 +414,36 @@
   border: 1.5px solid var(--ink-soft);
 }
 
+/* Expert : la réponse juste reste affichée, avec l'écart. */
+.game__praise {
+  margin: 0;
+  font-family: var(--font-hand);
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--stamp-green);
+}
+
+.game__gap {
+  margin: 0;
+  font-weight: 800;
+  text-align: center;
+}
+
+.game__key {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 6px;
+  font-size: 0.75rem;
+}
+
+.game__unit {
+  align-self: center;
+  font-weight: 800;
+  color: var(--ink-soft);
+}
+
 /* Tampon « Validé ! » : il s'imprime pendant que la question suivante commence. */
 .game__stamp {
   position: absolute;

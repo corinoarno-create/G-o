@@ -16,6 +16,7 @@ import {
   type GameMode,
 } from '../builder/options.ts';
 import type { WorldData } from '../data/world.ts';
+import { isScheduled } from '../engine/srs.ts';
 import { normalize } from '../engine/text-match.ts';
 import { EXERCISES } from '../game/exercises.ts';
 import type { GameRequest } from '../game/plans.ts';
@@ -47,7 +48,7 @@ interface StoredChoice extends BuilderChoice {
   countryId: string;
 }
 
-const NOUNS: Record<CategoryId, string> = { countries: 'pays', capitals: 'capitales', flags: 'drapeaux', 'expert-capitals': 'capitales', cities: 'villes' };
+const NOUNS: Record<CategoryId, string> = { countries: 'pays', capitals: 'capitales', flags: 'drapeaux', 'expert-capitals': 'capitales', cities: 'villes', population: 'pays' };
 /** Noms féminins (« jamais vues »). */
 const FEMININE = new Set<CategoryId>(['capitals', 'expert-capitals', 'cities']);
 
@@ -133,6 +134,10 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
   const gameMode: GameMode = categoryOf(choice.category).mode;
   const mode = modeOf(choice);
   const exercise = EXERCISES[mode.exercise];
+  // Estimation (population) : ni révisions ni découverte, on joue seulement.
+  const scheduled = isScheduled(exercise.skill);
+  const tab = scheduled ? choice.tab : 'play';
+  const content = !scheduled && choice.content === 'due' ? 'mix' : choice.content;
   // Villes : on apprend pays par pays (toujours pour Découvrir ; Jouer permet aussi toute la région).
   const cityMode = choice.category === 'cities';
   const cityCountries = useMemo(() => (cityMode ? zoneCityCountries(world, regionZone, cards) : []), [cityMode, world, regionZone, cards]);
@@ -143,9 +148,9 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
     () => contentCounts(eligibleIds(world, exercise.id, zone), exercise.skill, cards, now),
     [world, exercise, zone, cards, now],
   );
-  const available = availableFor(choice.content, counts);
+  const available = availableFor(content, counts);
   const questions = choice.count === 'all' ? available : Math.min(choice.count, available);
-  const noun = NOUNS[choice.category];
+  const noun = exercise.kind === 'region' ? 'régions' : NOUNS[choice.category];
   // Mes temps pour la manche choisie (Initié) : même exercice, même zone, même nombre de questions.
   const size = isTimedExercise(exercise.id) ? runSize(questions, counts.total) : null;
   const timesKey = size === null ? null : runTimesKey(exercise.id, zone.id, size);
@@ -191,7 +196,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
   const play = () => {
     if (questions === 0) return;
     void remember(choice);
-    onPlay({ kind: 'builder', exercise: mode.exercise, zone, count: choice.count, content: choice.content });
+    onPlay({ kind: 'builder', exercise: mode.exercise, zone, count: choice.count, content });
   };
   // Défi : une série tirée au hasard dans toute la zone (pas selon ma mémoire), que je joue
   // d'abord, puis que j'envoie. Il faut un compte connecté.
@@ -304,7 +309,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
                       </span>
                       <span class="zone__pct">{percent(share)}</span>
                     </td>
-                    <td class={`zone__num ${row.due ? 'is-due' : ''}`}>{row.due}</td>
+                    <td class={`zone__num ${row.due ? 'is-due' : ''}`}>{isScheduled(row.skill) ? row.due : '–'}</td>
                     <td class="zone__num zone__fresh">{row.fresh}</td>
                   </tr>
                 );
@@ -402,7 +407,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
           </>
         )}
 
-        <div class="zone__tabs" role="tablist" aria-label="Jouer ou découvrir">
+        {scheduled && <div class="zone__tabs" role="tablist" aria-label="Jouer ou découvrir">
           <button
             type="button"
             role="tab"
@@ -422,9 +427,9 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
             Découvrir
             {counts.fresh > 0 && <span class="zone__badge">{counts.fresh}</span>}
           </button>
-        </div>
+        </div>}
 
-        {choice.tab === 'play' ? (
+        {tab === 'play' ? (
           <div role="tabpanel" class="zone__panel">
             <p class="zone__label">Nombre de questions</p>
             <div class="zone__pills" role="radiogroup" aria-label="Nombre de questions">
@@ -443,19 +448,19 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
             </div>
             <p class="zone__label">Contenu</p>
             <div class="zone__pills" role="radiogroup" aria-label="Contenu">
-              {CONTENT_TYPES.map((content) => {
-                const count = content.id === 'mix' ? null : availableFor(content.id, counts);
+              {CONTENT_TYPES.filter((option) => scheduled || option.id !== 'due').map((option) => {
+                const count = option.id === 'mix' ? null : availableFor(option.id, counts);
                 return (
                   <button
                     type="button"
-                    key={content.id}
+                    key={option.id}
                     role="radio"
-                    aria-checked={choice.content === content.id}
-                    title={content.description}
-                    class={`zone__pill ${choice.content === content.id ? 'is-active' : ''}`}
-                    onClick={() => update({ content: content.id })}
+                    aria-checked={content === option.id}
+                    title={option.id === 'mix' && !scheduled ? 'Nouveautés d’abord' : option.description}
+                    class={`zone__pill ${content === option.id ? 'is-active' : ''}`}
+                    onClick={() => update({ content: option.id })}
                   >
-                    {content.label}
+                    {option.label}
                     {count !== null && ` (${count})`}
                   </button>
                 );
@@ -472,7 +477,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
             <p class="zone__summary" aria-live="polite">
               {questions > 0
                 ? `${questions} question${questions > 1 ? 's' : ''} · ${exercise.label} · ${zone.label}`
-                : EMPTY_MESSAGES[choice.content]}
+                : EMPTY_MESSAGES[content]}
             </p>
             {runs && (
               <>

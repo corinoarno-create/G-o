@@ -43,7 +43,7 @@ export class AnswerRecorder {
 
   static async create(db: GeoDatabase, srs: Srs, device: Device, sessionId: string): Promise<AnswerRecorder> {
     const cards = new Map((await getAllCards(db)).map((record) => [record.key, record]));
-    const modes: AnswerMode[] = ['pin', 'type', 'choice'];
+    const modes: AnswerMode[] = ['pin', 'type', 'choice', 'number'];
     const timing = new Map(await Promise.all(modes.map(async (mode) => [mode, await getTiming(db, device, mode)] as const)));
     return new AnswerRecorder(db, srs, device, sessionId, cards, timing);
   }

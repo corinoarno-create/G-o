@@ -49,7 +49,7 @@ describe('zoneProgress', () => {
     expect(locate).toMatchObject({ strong: 1, due: 1, fresh: europe.entityIds.length - 2 });
     expect(progress.due).toBe(1);
     expect(progress.share).toBeGreaterThan(0);
-    expect(progress.categories.map((c) => c.category)).toEqual(['countries', 'capitals', 'flags', 'expert-capitals', 'cities']);
+    expect(progress.categories.map((c) => c.category)).toEqual(['countries', 'capitals', 'flags', 'expert-capitals', 'cities', 'population']);
   });
 
   it('met l’expert à part : il ne compte pas dans la part du carnet, et compte les sceaux', () => {

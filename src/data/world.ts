@@ -8,6 +8,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import citiesJson from '../../data/world/cities.json';
 import countriesJson from '../../data/world/countries.json';
 import topologyUrl from '../../data/world/world.topo.json?url';
+import { buildRegions, type RegionEntity } from './regions.ts';
 import { removeSeams } from './seams.ts';
 import type { CityEntity, CountryEntity } from './types.ts';
 
@@ -31,6 +32,9 @@ export interface WorldData {
   cityById: Map<string, CityEntity>;
   /** Villes de chaque pays, dans l'ordre de la liste. */
   citiesByCountry: Map<string, CityEntity[]>;
+  /** Monde, continents et sous-régions, comme éléments à demander (population). */
+  regions: RegionEntity[];
+  regionById: Map<string, RegionEntity>;
 }
 
 export const countries = countriesJson as unknown as CountryEntity[];
@@ -80,6 +84,7 @@ export function buildWorldData(topology: WorldTopology, list: CountryEntity[] = 
     group.push(city);
     citiesByCountry.set(city.country, group);
   }
+  const regions = buildRegions(list);
   return {
     countries: list,
     byId: new Map(list.map((c) => [c.id, c])),
@@ -91,6 +96,8 @@ export function buildWorldData(topology: WorldTopology, list: CountryEntity[] = 
     cities: cityList,
     cityById: new Map(cityList.map((city) => [city.id, city])),
     citiesByCountry,
+    regions,
+    regionById: new Map(regions.map((region) => [region.id, region])),
   };
 }
 

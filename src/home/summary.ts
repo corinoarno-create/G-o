@@ -4,7 +4,7 @@ import { CONTINENT_LABELS } from '../data/labels.ts';
 import type { ContinentId } from '../data/types.ts';
 import type { WorldData } from '../data/world.ts';
 import { median, type AnswerMode, type TimingStats } from '../engine/grading.ts';
-import { cardKey, masteryOf, parseCardKey, skillsOf, trackOf, type MasteryLevel, type Skill, type Track } from '../engine/srs.ts';
+import { cardKey, isScheduled, masteryOf, parseCardKey, skillsOf, trackOf, type MasteryLevel, type Skill, type Track } from '../engine/srs.ts';
 import { EXERCISES, type ExerciseId } from '../game/exercises.ts';
 import { dueQuestions, REVIEW_BATCH } from '../game/plans.ts';
 import { EXERCISES_FOR_SKILL } from '../game/questions.ts';
@@ -12,7 +12,7 @@ import type { CardRecord } from '../storage/schema.ts';
 import { hasSeal } from './expert.ts';
 
 /** Temps de réponse supposés tant que je n'ai pas assez de mesures (ms). */
-const DEFAULT_ANSWER_MS: Record<AnswerMode, number> = { pin: 4000, type: 6000, choice: 3000 };
+const DEFAULT_ANSWER_MS: Record<AnswerMode, number> = { pin: 4000, type: 6000, choice: 3000, number: 8000 };
 /** Temps passé à lire la correction et passer à la suite (ms). */
 const OVERHEAD_MS = 2500;
 
@@ -103,7 +103,7 @@ function reviewSummary(
   const typicalMs = (mode: AnswerMode) => median(timing.get(mode)?.samples ?? []) ?? DEFAULT_ANSWER_MS[mode];
   const totalMs = batch.reduce((sum, question) => sum + typicalMs(EXERCISES[question.exercise].answerMode) + OVERHEAD_MS, 0);
   const upcoming = [...cards.values()]
-    .filter((record) => record.card.reps > 0 && record.card.dueAt.getTime() > now.getTime() && trackOf(parseCardKey(record.key).skill) === track)
+    .filter((record) => record.card.reps > 0 && record.card.dueAt.getTime() > now.getTime() && trackOf(parseCardKey(record.key).skill) === track && isScheduled(parseCardKey(record.key).skill))
     .map((record) => record.card.dueAt.getTime());
   // Regroupées par exercice, comme dans la manche de révision.
   const byExercise = new Map<ExerciseId, number>();

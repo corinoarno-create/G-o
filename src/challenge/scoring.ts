@@ -15,7 +15,7 @@ export const CHALLENGE_SCORING = {
   /** En dessous : bonus plein. */
   fastMs: 2000,
   /** Au-delà : plus de bonus. */
-  slowMs: { pin: 12_000, choice: 10_000, type: 15_000 } satisfies Record<AnswerMode, number>,
+  slowMs: { pin: 12_000, choice: 10_000, type: 15_000, number: 20_000 } satisfies Record<AnswerMode, number>,
 };
 
 /** Première réponse à une question du défi. */

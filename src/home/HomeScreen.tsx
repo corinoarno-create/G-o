@@ -93,7 +93,7 @@ export function HomeScreen({ world, zones, onPlay, onExplore, onProgress, onCred
     void (async () => {
       const db = await progressDb();
       const device = detectDevice();
-      const modes: AnswerMode[] = ['pin', 'type', 'choice'];
+      const modes: AnswerMode[] = ['pin', 'type', 'choice', 'number'];
       const [loadedCards, timingList] = await Promise.all([
         loadCards(),
         Promise.all(modes.map(async (mode) => [mode, await getTiming(db, device, mode)] as [AnswerMode, TimingStats])),

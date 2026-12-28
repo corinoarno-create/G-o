@@ -26,4 +26,6 @@ export const EXERCISES_FOR_SKILL: Record<Skill, ExerciseId[]> = {
   flag: ['flag-to-country', 'country-to-flag'],
   'locate-city': ['locate-city'],
   'name-city': ['name-city'],
+  population: ['population'],
+  'region-population': ['region-population'],
 };

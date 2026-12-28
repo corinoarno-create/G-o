@@ -5,6 +5,7 @@ import type { WorldData } from '../data/world.ts';
 import { distanceKm } from '../engine/geo.ts';
 import type { AnswerMode } from '../engine/grading.ts';
 import type { Skill } from '../engine/srs.ts';
+import { POPULATION_SETTINGS, populationHint } from './population.ts';
 
 export type ExerciseId =
   | 'locate-country' // Épingler : un nom de pays, je clique sur la carte
@@ -15,7 +16,9 @@ export type ExerciseId =
   | 'flag-to-country' // Drapeaux : un drapeau, je tape le pays ou je clique dessus sur la carte
   | 'country-to-flag' // Drapeaux : un pays, je choisis son drapeau parmi quatre
   | 'locate-city' // Expert : un nom de ville (et son pays), je la place au plus près (distance)
-  | 'name-city'; // Expert : une ville est pointée sur la carte, je tape son nom
+  | 'name-city' // Expert : une ville est pointée sur la carte, je tape son nom
+  | 'population' // Expert : un pays, j'estime sa population (en millions)
+  | 'region-population'; // Expert : une région du monde, j'estime sa population
 
 export interface Exercise {
   id: ExerciseId;
@@ -27,7 +30,7 @@ export interface Exercise {
   /** L'entité peut-elle être demandée dans cet exercice ? (Exercices de villes : jamais un pays, voir items.ts.) */
   eligible: (entity: CountryEntity) => boolean;
   /** Ce qu'on demande : un pays (ou sa capitale, son drapeau), ou une ville. */
-  kind: 'country' | 'city';
+  kind: 'country' | 'city' | 'region';
 }
 
 /** Drapeau propre (pas celui de l'État de rattachement, pas un drapeau non officiel). */
@@ -117,6 +120,24 @@ export const EXERCISES: Record<ExerciseId, Exercise> = {
     eligible: () => false,
     kind: 'city',
   },
+  population: {
+    id: 'population',
+    label: 'Population des pays',
+    description: 'Un pays s’affiche : estime sa population en millions, à 10 % près. Pays de plus d’un million d’habitants.',
+    skill: 'population',
+    answerMode: 'number',
+    eligible: (entity) => (entity.population ?? 0) >= POPULATION_SETTINGS.minPopulation,
+    kind: 'country',
+  },
+  'region-population': {
+    id: 'region-population',
+    label: 'Population des régions',
+    description: 'Un continent ou une partie du monde s’affiche : estime sa population en millions, à 10 % près.',
+    skill: 'region-population',
+    answerMode: 'number',
+    eligible: () => false,
+    kind: 'region',
+  },
 };
 
 export const EXERCISE_LIST = Object.values(EXERCISES);
@@ -173,7 +194,7 @@ export interface Hint {
 }
 
 /** Nombre d'essais avant de montrer la réponse, selon la façon de répondre. */
-export const MAX_TRIES: Record<AnswerMode, number> = { pin: 3, type: 3, choice: 2 };
+export const MAX_TRIES: Record<AnswerMode, number> = { pin: 3, type: 3, choice: 2, number: 3 };
 
 /** Niveaux d'indice : 1 après la première erreur (ou un clic sur « Indice »), 2 après la deuxième. */
 export type HintLevel = 1 | 2;
@@ -291,6 +312,9 @@ export function hintFor(
     }
     case 'name-city':
       return { text: letterHint(options.city?.name ?? '?', level) };
+    case 'population':
+    case 'region-population':
+      return { text: populationHint(options.world, entity, level) };
     case 'country-to-flag': {
       const eliminated = new Set(options.eliminated ?? []);
       const next = (options.choices ?? []).find((id) => id !== entity.id && !eliminated.has(id));

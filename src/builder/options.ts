@@ -3,7 +3,7 @@
 import type { ExerciseId } from '../game/exercises.ts';
 import type { ContentType } from '../game/selection.ts';
 
-export type CategoryId = 'countries' | 'capitals' | 'flags' | 'expert-capitals' | 'cities';
+export type CategoryId = 'countries' | 'capitals' | 'flags' | 'expert-capitals' | 'cities' | 'population';
 
 /**
  * Deux modes de jeu (refonte du 22/11/2026) : Initié (ce que j'entretiens : pays, capitales, drapeaux) et
@@ -72,6 +72,15 @@ export const CATEGORIES: Category[] = [
     modes: [
       { id: 'city-pin', label: 'Placer', exercise: 'locate-city' },
       { id: 'city-type', label: 'Nommer', exercise: 'name-city' },
+    ],
+  },
+  {
+    id: 'population',
+    label: 'Population',
+    mode: 'expert',
+    modes: [
+      { id: 'population-countries', label: 'Pays', exercise: 'population' },
+      { id: 'population-regions', label: 'Régions du monde', exercise: 'region-population' },
     ],
   },
 ];

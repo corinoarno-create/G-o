@@ -1,7 +1,8 @@
 // Écran de jeu : une question à la fois, réponse par clic, saisie ou choix.
 //
 // Déroulé d'une question :
-// - bonne réponse → validée tout de suite (en saisie, dès que le nom est juste) et on enchaîne ;
+// - bonne réponse → validée tout de suite (en saisie, dès que le nom est juste) et on enchaîne ; en Expert, on
+//   garde la réponse à l'écran (carte libre, écart affiché) jusqu'à ce que je passe à la suite (Entrée ou bouton) ;
 // - erreur → on réessaie avec un indice qui se précise (zoom sur la région puis les voisins, lettres, drapeau retiré) ;
 // - après le dernier essai, ou sur « Je ne sais pas » → la réponse s'affiche en vert, on clique « Continuer ».
 // Une question ratée au premier essai revient plus tard dans la manche (boucle de consolidation),
@@ -11,7 +12,7 @@ import { flagUrl } from '../data/flags.ts';
 import type { WorldData } from '../data/world.ts';
 import { createConsolidation, currentItem, isFinished, progress, submitAnswer, type ConsolidationState } from '../engine/consolidation.ts';
 import type { AnswerMode } from '../engine/grading.ts';
-import { cardKey, masteryOf, type MasteryLevel } from '../engine/srs.ts';
+import { cardKey, masteryOf, trackOf, type MasteryLevel } from '../engine/srs.ts';
 import { suggest } from '../engine/text-match.ts';
 import { detectDevice } from '../lib/device.ts';
 import type { HighlightKind, MapInsets, MapLabel, MapLine, MapPick, MapPin, WorldMap } from '../map/world-map.ts';
@@ -20,6 +21,7 @@ import { getSetting, putSetting } from '../storage/db.ts';
 import { progressDb } from '../storage/progress-db.ts';
 import { capitalAnchors, cityAnchors, pendingCapitalEntities } from './anchors.ts';
 import { entityNoun, EXERCISES, hasOwnFlag, hintFor, MAX_TRIES, showFrame, type Hint, type HintLevel } from './exercises.ts';
+import { formatPopulation, gapText, isPopulationExercise, parsePopulation, roundPopulation, similarCountry } from './population.ts';
 import { parseQuestionKey, questionKey } from './questions.ts';
 import { seededRng } from './selection.ts';
 import {
@@ -40,7 +42,19 @@ import './game.css';
 const SUCCESS_FLASH_MS = 1200;
 
 /** Exercices où l'élément demandé est montré sur la carte (on peut donc zoomer dessus sans rien dévoiler). */
-const SHOWS_TARGET = new Set(['name-country', 'name-capital', 'country-to-flag']);
+const SHOWS_TARGET = new Set(['name-country', 'name-capital', 'country-to-flag', 'population']);
+
+/** Après une réponse, délai avant qu'Entrée passe à la suite : un Entrée de trop en validant ne saute pas la réponse. */
+const CONTINUE_GUARD_MS = 400;
+
+/** Expert, après une réponse juste : étendue de la vue autour de la capitale ou de la ville (km). */
+const ANSWER_FRAME = {
+  minKm: 500,
+  /** La vue fait au moins ce multiple de l'écart entre mon clic et la vraie position. */
+  gapRatio: 3,
+  /** Ville nommée (pas de clic) : assez large pour la situer. */
+  namedKm: 800,
+};
 
 /** Exercices jugés à la distance d'un point (capitale ou ville) : on clique n'importe où, même dans la mer. */
 const POINT_EXERCISES = new Set(['locate-capital', 'locate-city']);
@@ -67,8 +81,12 @@ interface Props {
   onQuit: () => void;
 }
 
-/** Réponse dévoilée (après le dernier essai ou « Je ne sais pas »), en attente de « Continuer ». */
+/**
+ * Réponse affichée en attente de « Continuer » : après le dernier essai ou « Je ne sais pas », et en Expert après
+ * chaque réponse, même juste.
+ */
 interface Reveal {
+  correct: boolean;
   evaluation: Evaluation;
   retryIn: number | null;
   click: [number, number] | null;
@@ -166,7 +184,11 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
   const exercise = EXERCISES[question?.exercise ?? 'locate-country'];
   // Ville (mode Expert) : la question porte sur la ville, `entity` est son pays.
   const city = question ? world.cityById.get(question.entityId) : undefined;
-  const entity = question ? world.byId.get(city ? city.country : question.entityId) : undefined;
+  // Région du monde (population) : elle est présentée comme un pays.
+  const region = question ? world.regionById.get(question.entityId) : undefined;
+  const entity = region?.entity ?? (question ? world.byId.get(city ? city.country : question.entityId) : undefined);
+  const expert = trackOf(exercise.skill) === 'expert';
+  const population = isPopulationExercise(exercise.id);
   /** Point à trouver : la ville, ou la capitale du pays. */
   const targetPoint: [number, number] | null = city ? [city.lon, city.lat] : entity?.capital ? [entity.capital.lon, entity.capital.lat] : null;
   const maxTries = MAX_TRIES[exercise.answerMode];
@@ -239,6 +261,10 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
       if (activeFrame) {
         mapRef.current?.flyTo(activeFrame.ids, 600, activeFrame.points, activeFrame.minKm);
         flew.current = true;
+      } else if (region && region.parent) {
+        // Région du monde : on la montre en entier (le Monde garde la vue d'ensemble).
+        mapRef.current?.flyTo(region.countryIds, 600);
+        flew.current = true;
       } else if (SHOWS_TARGET.has(exercise.id)) {
         // L'élément est montré : on zoome dessus, avec un peu de voisinage (les petites îles deviennent visibles).
         const shown = showFrame(world, entity);
@@ -271,7 +297,19 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
 
   // Réponse dévoilée : le bouton « Continuer » prend le focus (Entrée suffit pour passer).
   useEffect(() => {
-    if (reveal) continueRef.current?.focus();
+    if (!reveal) return undefined;
+    continueRef.current?.focus();
+    // Entrée passe à la suite même après avoir touché la carte (le bouton n'a alors plus le focus).
+    const shownAt = performance.now();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter') return;
+      const other = (event.target as HTMLElement | null)?.closest?.('button, a');
+      if (other && other !== continueRef.current) return;
+      event.preventDefault();
+      if (!event.repeat && performance.now() - shownAt >= CONTINUE_GUARD_MS) goNext();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [reveal]);
 
   /** Termine la question : bilan et boucle de consolidation. Renvoie l'état suivant. */
@@ -339,6 +377,19 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
     if (correct) {
       // Validation instantanée : on enchaîne tout de suite, le « ✓ » s'affiche par-dessus.
       const next = resolve(tries === 0);
+      if (expert) {
+        // Expert : la réponse et l'écart restent affichés, le temps d'explorer la carte.
+        pendingState.current = next.state;
+        setNotice(null);
+        setWrongMark(null);
+        setReveal({ correct: true, evaluation, retryIn: next.outcome.retryIn, click });
+        if (targetPoint && !population) {
+          // On se rapproche de mon clic et de la vraie position : l'écart se voit, et le panneau ne les cache pas.
+          const minKm = click ? Math.max(ANSWER_FRAME.minKm, ANSWER_FRAME.gapRatio * (evaluation.distanceKm ?? 0)) : ANSWER_FRAME.namedKm;
+          setFrame({ state: consolidation, ids: [], points: [targetPoint, ...(click ? [click] : [])], minKm });
+        }
+        return;
+      }
       const capitalPin = CAPITAL_EXERCISES.has(exercise.id) ? targetPoint : null;
       const line =
         POINT_EXERCISES.has(exercise.id) && click && capitalPin && evaluation.distanceKm !== undefined
@@ -354,7 +405,7 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
       // Plus d'essai : la réponse s'affiche en vert, on la regarde, puis « Continuer ».
       const next = resolve(false);
       pendingState.current = next.state;
-      setReveal({ evaluation, retryIn: next.outcome.retryIn, click });
+      setReveal({ correct: false, evaluation, retryIn: next.outcome.retryIn, click });
       setWrongMark(null);
       const ids = [entity.id, ...(evaluation.chosenEntityId ? [evaluation.chosenEntityId] : [])];
       const points =
@@ -394,7 +445,7 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
   };
 
   const giveUp = () => {
-    if (exercise.answerMode === 'type') answer({ kind: 'type', text: '' }, true);
+    if (exercise.answerMode === 'type' || exercise.answerMode === 'number') answer({ kind: 'type', text: '' }, true);
     else if (exercise.answerMode === 'choice') answer({ kind: 'choice', entityId: '' }, true);
     else answer({ kind: 'pin', entityId: null, lonLat: null }, true);
   };
@@ -407,7 +458,17 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
   const onType = (value: string) => {
     setTyped(value);
     // Validation instantanée : dès que le nom est exactement juste, c'est validé.
-    if (entity && isExactTypedAnswer(exercise.id, entity, value, world, city)) answer({ kind: 'type', text: value });
+    if (entity && exercise.answerMode === 'type' && isExactTypedAnswer(exercise.id, entity, value, world, city)) answer({ kind: 'type', text: value });
+  };
+
+  const submitTyped = () => {
+    if (!typed.trim()) return;
+    if (population && parsePopulation(typed) === null) {
+      // Illisible : on le dit, sans compter d'essai.
+      setNotice('Écris un nombre de millions, par exemple 5,6 ou 120.');
+      return;
+    }
+    answer({ kind: 'type', text: typed });
   };
 
   const toggleLandmarks = () => {
@@ -428,6 +489,12 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
     if (success && !success.pin) map.set(success.entityId, 'correct');
     // Ville : on ne colore pas son pays (c'est le point qui compte).
     if (!entity || city) return map;
+    if (region) {
+      if (region.parent) for (const id of region.countryIds) map.set(id, reveal ? 'correct' : 'target');
+      return map;
+    }
+    // Capitale placée : pas de pays en vert, le point vert de la bonne position s'y perdrait.
+    if (reveal && POINT_EXERCISES.has(exercise.id)) return map;
     if (reveal) {
       const chosen = reveal.evaluation.chosenEntityId;
       if (chosen && chosen !== entity.id && exercise.id !== 'country-to-flag') map.set(chosen, 'wrong');
@@ -449,7 +516,7 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
     if (success?.pin) list.push({ lonLat: success.pin, kind: 'correct' });
     const capital = targetPoint;
     if (reveal) {
-      if (POINT_EXERCISES.has(exercise.id) && reveal.click) list.push({ lonLat: reveal.click, kind: 'wrong' });
+      if (POINT_EXERCISES.has(exercise.id) && reveal.click) list.push({ lonLat: reveal.click, kind: reveal.correct ? 'selected' : 'wrong' });
       if (capital && CAPITAL_EXERCISES.has(exercise.id)) list.push({ lonLat: capital, kind: 'correct' });
       return list;
     }
@@ -498,11 +565,12 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
     );
   }
 
-  const retryText = reveal
+  const retryText = reveal && reveal.retryIn !== null
     ? reveal.retryIn === 0
       ? 'On le revoit tout de suite.'
       : `On le revoit dans ${reveal.retryIn} question${reveal.retryIn === 1 ? '' : 's'}.`
     : '';
+  const similar = reveal && population && !region ? similarCountry(world, entity) : null;
 
   return (
     <div class="game">
@@ -524,7 +592,7 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
           pins={pins}
           lines={lines}
           magnify
-          markerIds={city ? [] : SHOWS_TARGET.has(exercise.id) && entity ? [entity.id] : null}
+          markerIds={city || region ? [] : SHOWS_TARGET.has(exercise.id) && entity ? [entity.id] : null}
           insets={insets}
           labels={anchorLabels}
           onPick={onPick}
@@ -566,12 +634,19 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
           {reveal ? (
             <div class="game__feedback" role="status">
               {exercise.id === 'country-to-flag' && flag && <img class="game__answer-flag" src={flag} alt={`Drapeau de ${entity.name}`} />}
+              {reveal.correct && <p class="game__praise">{reveal.evaluation.message}</p>}
               <p class="game__answer">
-                Réponse : <strong>{reveal.evaluation.answerLabel}</strong>
+                {population ? 'Population :' : 'Réponse :'} <strong>{reveal.evaluation.answerLabel}</strong>
               </p>
-              <p class="game__retry">{retryText}</p>
+              {reveal.evaluation.population && <p class="game__gap">{gapText(reveal.evaluation.population)}</p>}
+              {similar && (
+                <p class="game__retry">
+                  Un repère : {similar.name}, {formatPopulation(roundPopulation(similar.population!))}.
+                </p>
+              )}
+              {retryText && <p class="game__retry">{retryText}</p>}
               <button type="button" class="btn btn--terracotta" ref={continueRef} onClick={goNext}>
-                Continuer
+                Continuer {device === 'desktop' && <span class="game__key">Entrée</span>}
               </button>
             </div>
           ) : (
@@ -582,12 +657,12 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
                 </p>
               )}
 
-              {exercise.answerMode === 'type' && (
+              {(exercise.answerMode === 'type' || population) && (
                 <form
                   class="game__form"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (typed.trim()) answer({ kind: 'type', text: typed });
+                    submitTyped();
                   }}
                 >
                   <input
@@ -595,13 +670,15 @@ export function GameScreen({ world, game, onFinish, onQuit }: Props) {
                     class="game__input"
                     value={typed}
                     onInput={(event) => onType(event.currentTarget.value)}
-                    placeholder={exercise.id === 'name-capital' ? 'Capitale…' : exercise.id === 'name-city' ? 'Nom de la ville…' : 'Nom du pays…'}
+                    inputMode={population ? 'decimal' : 'text'}
+                    placeholder={population ? 'Ton estimation…' : exercise.id === 'name-capital' ? 'Capitale…' : exercise.id === 'name-city' ? 'Nom de la ville…' : 'Nom du pays…'}
                     autocomplete="off"
                     autocapitalize="sentences"
                     spellcheck={false}
                     enterKeyHint="done"
-                    aria-label="Ta réponse"
+                    aria-label={population ? 'Ta réponse, en millions d’habitants' : 'Ta réponse'}
                   />
+                  {population && <span class="game__unit">millions</span>}
                   <button type="submit" class="btn btn--teal" disabled={!typed.trim()}>
                     Valider
                   </button>
@@ -713,6 +790,14 @@ function Route({ solved, total }: { solved: number; total: number }) {
 
 function Prompt(props: { exerciseId: string; entityName: string; capitalName: string; cityName: string; flag: string | null; noun: string }) {
   switch (props.exerciseId) {
+    case 'population':
+    case 'region-population':
+      return (
+        <>
+          <p class="game__ask">Combien d’habitants…</p>
+          <h2 class="game__subject">{props.entityName}</h2>
+        </>
+      );
     case 'locate-city':
       return (
         <>

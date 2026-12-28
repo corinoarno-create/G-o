@@ -5,7 +5,7 @@ describe('catégories et modes', () => {
   it('associent chaque mode à un exercice', () => {
     const exercises = CATEGORIES.flatMap((category) => category.modes.map((mode) => mode.exercise));
     expect(new Set(exercises).size).toBe(exercises.length); // chaque exercice une seule fois
-    expect(exercises).toHaveLength(9); // tous les exercices, villes comprises
+    expect(exercises).toHaveLength(11); // tous les exercices, villes et populations comprises
   });
 
   it('retombent sur le premier mode de la catégorie si le mode n’y existe pas', () => {

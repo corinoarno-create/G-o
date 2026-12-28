@@ -79,14 +79,29 @@ describe('neglected', () => {
     expect(neglected(world, zones, reviews, now)[0]).toMatchObject({ exercise: 'name-country', lastAt: old.at });
   });
 
-  it('varie les exercices et les régions, et garde l’Expert pour ceux qui y ont joué', () => {
+  it('varie les exercices et les régions, sans Expert si je n’y ai jamais joué', () => {
     const items = neglected(world, zones, [], now);
     expect(items).toHaveLength(5);
     expect(new Set(items.map((i) => i.exercise)).size).toBe(5);
     expect(new Set(items.map((i) => i.zone.id)).size).toBe(5);
-    const all = (reviews: ReviewRecord[]) => neglected(world, zones, reviews, now, 100).map((i) => i.exercise);
-    expect(all([])).not.toContain('locate-capital');
-    expect(all([review('fr:locate-capital', ago(1))])).toContain('locate-capital');
+    const all = neglected(world, zones, [], now, 100).map((i) => i.exercise);
+    expect(all).toHaveLength(6 * 5); // 6 exercices Initié × 5 régions
+    expect(all).not.toContain('locate-capital');
+    expect(all).not.toContain('locate-city');
+  });
+
+  it('ne propose en Expert que les exercices et régions déjà travaillés', () => {
+    const frenchCities = world.citiesByCountry.get('fr')!.slice(0, 10);
+    const expert = (reviews: ReviewRecord[]) =>
+      neglected(world, zones, reviews, now, 100)
+        .filter((i) => i.exercise === 'locate-city' || i.exercise === 'name-city' || i.exercise === 'locate-capital')
+        .map((i) => [i.exercise, i.zone.id, i.total]);
+    const played = frenchCities.map((city) => review(`${city.id}:locate-city`, ago(20)));
+    expect(played).toHaveLength(10);
+    // Ni les autres régions, ni « Nommer les villes », ni les capitales ; et seulement les 10 villes déjà vues.
+    expect(expert(played)).toEqual([['locate-city', 'europe', 10]]);
+    // Trop peu d'éléments vus pour une manche de 10.
+    expect(expert(played.slice(0, 4))).toEqual([]);
   });
 });
 

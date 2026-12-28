@@ -2,7 +2,7 @@
 // les révisions dues et les éléments jamais vus. Calcul pur, testé.
 import type { CategoryId } from '../builder/options.ts';
 import type { WorldData } from '../data/world.ts';
-import { cardKey, isDue, masteryOf, trackOf, type Skill } from '../engine/srs.ts';
+import { cardKey, isDue, isScheduled, masteryOf, trackOf, type Skill } from '../engine/srs.ts';
 import { EXERCISES_FOR_SKILL } from '../game/questions.ts';
 import type { Zone } from '../map/zones.ts';
 import type { CardRecord } from '../storage/schema.ts';
@@ -16,7 +16,7 @@ export interface SkillProgress {
   total: number;
   /** Acquis ou maîtrisés. */
   strong: number;
-  /** Révisions dues maintenant. */
+  /** Révisions dues maintenant (toujours 0 pour une estimation, jamais programmée). */
   due: number;
   /** Jamais vus. */
   fresh: number;
@@ -70,6 +70,14 @@ const LAYOUT: Array<{ category: CategoryId; label: string; rows: Array<{ skill: 
       { skill: 'name-city', label: 'Nommer les villes' },
     ],
   },
+  {
+    category: 'population',
+    label: 'Population',
+    rows: [
+      { skill: 'population', label: 'Population des pays' },
+      { skill: 'region-population', label: 'Population des régions' },
+    ],
+  },
 ];
 
 export function zoneProgress(world: WorldData, zone: Zone, cards: Map<string, CardRecord>, now: Date): ZoneProgress {
@@ -90,8 +98,9 @@ export function zoneProgress(world: WorldData, zone: Zone, cards: Map<string, Ca
         }
         const level = masteryOf(record.card);
         if (level === 'acquired' || level === 'mastered') row.strong += 1;
-        if (isDue(record.card, now)) row.due += 1;
+        if (isScheduled(skill) && isDue(record.card, now)) row.due += 1;
       }
+      if (!isScheduled(skill)) return row; // une estimation ne compte pas dans la part acquise
       const total = totals[trackOf(skill)];
       total.strong += row.strong;
       total.cards += row.total;

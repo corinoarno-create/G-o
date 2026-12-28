@@ -20,6 +20,7 @@ import { ResetProgress } from './ResetProgress.tsx';
 import {
   capitalPrecision,
   comparePeriods,
+  isExpert,
   neglected,
   responseTimes,
   weakItems,
@@ -147,7 +148,10 @@ export function ProgressScreen({ world, zones, onPlay, onHome }: Props) {
                   title={`${EXERCISES[item.exercise].label} · ${item.zone.label}`}
                   detail={neglectedReason(item, stats.now)}
                   action="Jouer"
-                  onAction={() => onPlay({ kind: 'builder', exercise: item.exercise, zone: item.zone, count, content: 'mix' })}
+                  // En Expert, seulement des éléments déjà vus (« points faibles » : les plus fragiles d'abord).
+                  onAction={() =>
+                    onPlay({ kind: 'builder', exercise: item.exercise, zone: item.zone, count, content: isExpert(item.exercise) ? 'weak' : 'mix' })
+                  }
                 />
               ))}
             </ul>

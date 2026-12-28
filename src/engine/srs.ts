@@ -14,7 +14,9 @@ export type Skill =
   | 'name-capital' // donner la capitale du pays
   | 'flag' // reconnaître le drapeau
   | 'locate-city' // placer une ville sur la carte (au plus près, Expert)
-  | 'name-city'; // nommer une ville pointée sur la carte (Expert)
+  | 'name-city' // nommer une ville pointée sur la carte (Expert)
+  | 'population' // estimer la population d'un pays (Expert)
+  | 'region-population'; // estimer la population d'une région du monde (Expert)
 
 export const SKILL_LABELS: Record<Skill, string> = {
   'locate-country': 'Placer le pays',
@@ -25,6 +27,8 @@ export const SKILL_LABELS: Record<Skill, string> = {
   flag: 'Reconnaître le drapeau',
   'locate-city': 'Placer la ville',
   'name-city': 'Nommer la ville',
+  population: 'Estimer la population',
+  'region-population': 'Estimer la population (région)',
 };
 
 /**
@@ -35,7 +39,22 @@ export const SKILL_LABELS: Record<Skill, string> = {
  */
 export type Track = 'carnet' | 'expert';
 
-export const EXPERT_SKILLS: ReadonlySet<Skill> = new Set<Skill>(['locate-capital', 'locate-city', 'name-city']);
+export const EXPERT_SKILLS: ReadonlySet<Skill> = new Set<Skill>([
+  'locate-capital',
+  'locate-city',
+  'name-city',
+  'population',
+  'region-population',
+]);
+
+/**
+ * Compétences d'estimation (décision d'Arno, 28/12/2026 : ne pas apprendre ces chiffres par cœur). Leurs cartes
+ * retiennent ce que j'ai déjà vu, mais elles ne sont jamais programmées en révision ni comptées dans les points
+ * faibles, les nouveaux acquis ou le sceau.
+ */
+const ESTIMATION_SKILLS: ReadonlySet<Skill> = new Set<Skill>(['population', 'region-population']);
+
+export const isScheduled = (skill: Skill): boolean => !ESTIMATION_SKILLS.has(skill);
 
 export const trackOf = (skill: Skill): Track => (EXPERT_SKILLS.has(skill) ? 'expert' : 'carnet');
 

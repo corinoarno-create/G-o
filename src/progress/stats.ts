@@ -2,7 +2,7 @@
 // Fonctions pures, à partir des cartes mémoire et du journal ; l'affichage est dans ProgressScreen.tsx.
 import type { WorldData } from '../data/world.ts';
 import { median } from '../engine/grading.ts';
-import { masteryOf, parseCardKey, trackOf, type MemoryCard, type Skill, type Srs } from '../engine/srs.ts';
+import { isScheduled, masteryOf, parseCardKey, trackOf, type MemoryCard, type Skill, type Srs } from '../engine/srs.ts';
 import { EXERCISES, type ExerciseId } from '../game/exercises.ts';
 import { itemCountry, itemIds } from '../game/items.ts';
 import { EXERCISES_FOR_SKILL } from '../game/questions.ts';
@@ -14,6 +14,8 @@ import type { CardRecord, ReviewRecord } from '../storage/schema.ts';
 export const WEAK_COUNT = 10;
 /** Nombre de propositions « À relancer ». */
 export const NEGLECTED_COUNT = 5;
+/** Expert : nombre d'éléments déjà travaillés dans une région pour la proposer (la plus petite manche). */
+export const EXPERT_MIN_SEEN = 10;
 /** Période sur laquelle on regarde ce que je joue peu, et mes temps de réponse. */
 export const RECENT_DAYS = 30;
 /** Écart d'une capitale : moyenne de ses derniers placements (elle suit ainsi mes progrès). */
@@ -67,7 +69,7 @@ export function comparePeriods(reviews: ReviewRecord[], srs: Srs, now: Date): { 
   };
 
   // Le journal garde les notes, pas le niveau de maîtrise : on rejoue l'histoire des cartes récentes.
-  const recentKeys = new Set(reviews.filter((r) => r.at >= previousStart && r.grade).map((r) => r.cardKey));
+  const recentKeys = new Set(reviews.filter((r) => r.at >= previousStart && r.grade && isScheduled(r.skill)).map((r) => r.cardKey));
   const histories = new Map<string, ReviewRecord[]>();
   for (const review of reviews) {
     if (!review.grade || !recentKeys.has(review.cardKey)) continue;
@@ -107,36 +109,38 @@ export interface NeglectedItem {
   lastAt: Date | null;
   /** Questions jouées ces 30 derniers jours. */
   recent: number;
-  /** Nombre d'éléments de la région pour cet exercice. */
+  /** Nombre d'éléments qu'on peut demander : toute la région, ou en Expert seulement ceux déjà travaillés. */
   total: number;
 }
 
+export const isExpert = (exercise: ExerciseId): boolean => trackOf(EXERCISES[exercise].skill) === 'expert';
+
 /**
  * Exercices × régions que je joue le moins : d'abord ceux où j'ai le moins joué ces 30 derniers jours (rapporté au
- * nombre d'éléments), puis les plus anciens. Les propositions varient l'exercice et la région. L'Expert n'est
- * proposé que si j'y ai déjà joué.
+ * nombre d'éléments), puis les plus anciens. Les propositions varient l'exercice et la région. En Expert,
+ * on ne propose que ce que j'ai déjà travaillé : les régions où j'ai vu assez d'éléments dans cet exercice.
  */
 export function neglected(world: WorldData, zones: Zone[], reviews: ReviewRecord[], now: Date, count = NEGLECTED_COUNT): NeglectedItem[] {
   const since = startOfDay(now, -RECENT_DAYS);
-  const expertPlayed = reviews.some((r) => trackOf(r.skill) === 'expert');
-  const played = new Map<string, { lastAt: Date; recent: number }>();
+  const played = new Map<string, { lastAt: Date; recent: number; seen: Set<string> }>();
   for (const review of reviews) {
     if (!review.firstAttempt) continue;
     const key = `${exerciseOfReview(review)}|${itemCountry(world, review.entityId)?.continent}`;
-    const entry = played.get(key) ?? { lastAt: review.at, recent: 0 };
+    const entry = played.get(key) ?? { lastAt: review.at, recent: 0, seen: new Set<string>() };
     if (review.at > entry.lastAt) entry.lastAt = review.at;
     if (review.at >= since) entry.recent += 1;
+    entry.seen.add(review.entityId);
     played.set(key, entry);
   }
   const candidates = (Object.keys(EXERCISES) as ExerciseId[])
-    .filter((exercise) => expertPlayed || trackOf(EXERCISES[exercise].skill) === 'carnet')
     .flatMap((exercise) =>
       regionsOf(zones).map((zone): NeglectedItem => {
         const entry = played.get(`${exercise}|${zone.id}`);
-        return { exercise, zone, lastAt: entry?.lastAt ?? null, recent: entry?.recent ?? 0, total: itemIds(world, exercise, zone.entityIds).length };
+        const total = isExpert(exercise) ? (entry?.seen.size ?? 0) : itemIds(world, exercise, zone.entityIds).length;
+        return { exercise, zone, lastAt: entry?.lastAt ?? null, recent: entry?.recent ?? 0, total };
       }),
     )
-    .filter((item) => item.total > 0)
+    .filter((item) => item.total >= (isExpert(item.exercise) ? EXPERT_MIN_SEEN : 1))
     .sort((a, b) => a.recent / a.total - b.recent / b.total || (a.lastAt?.getTime() ?? 0) - (b.lastAt?.getTime() ?? 0));
 
   const chosen: NeglectedItem[] = [];
@@ -164,7 +168,7 @@ export interface WeakItem {
 /** Cartes déjà vues les plus fragiles, classées comme le contenu « Points faibles » d'une manche. */
 export function weakItems(world: WorldData, cards: Map<string, CardRecord>, now: Date): WeakItem[] {
   return [...cards.values()]
-    .filter((record) => record.card.reps > 0 && masteryOf(record.card) !== 'mastered' && itemCountry(world, record.entityId) !== undefined)
+    .filter((record) => record.card.reps > 0 && isScheduled(parseCardKey(record.key).skill) && masteryOf(record.card) !== 'mastered' && itemCountry(world, record.entityId) !== undefined)
     .sort((a, b) => weakness(b.card, now) - weakness(a.card, now))
     .slice(0, WEAK_COUNT)
     .map((record) => {

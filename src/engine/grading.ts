@@ -12,7 +12,7 @@ import { ENGINE_SETTINGS } from './settings.ts';
 export type Grade = 'again' | 'hard' | 'good' | 'easy';
 
 /** Façon de répondre, qui détermine la médiane de référence : clic sur la carte, saisie, choix multiple. */
-export type AnswerMode = 'pin' | 'type' | 'choice';
+export type AnswerMode = 'pin' | 'type' | 'choice' | 'number';
 
 export type Device = 'desktop' | 'mobile';
 

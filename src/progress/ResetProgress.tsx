@@ -3,6 +3,7 @@
 import { useState } from 'preact/hooks';
 import type { WorldData } from '../data/world.ts';
 import type { Skill } from '../engine/srs.ts';
+import { itemIds } from '../game/items.ts';
 import type { Zone } from '../map/zones.ts';
 import { downloadText, exportBackup } from '../storage/backup.ts';
 import { countProgress, resetProgress, type ResetFilter } from '../storage/db.ts';
@@ -10,13 +11,14 @@ import { progressDb } from '../storage/progress-db.ts';
 import { requestSync } from '../sync/sync.ts';
 
 type Scope = 'zone' | 'all';
-type Category = 'all' | 'countries' | 'capitals' | 'flags' | 'cities';
+type Category = 'all' | 'countries' | 'capitals' | 'flags' | 'cities' | 'population';
 
 const CATEGORY_SKILLS: Record<Exclude<Category, 'all'>, Skill[]> = {
   countries: ['locate-country', 'name-country'],
   capitals: ['locate-capital', 'capital-country', 'name-capital'],
   flags: ['flag'],
   cities: ['locate-city', 'name-city'],
+  population: ['population', 'region-population'],
 };
 
 const CATEGORY_LABELS: Record<Category, string> = {
@@ -25,6 +27,7 @@ const CATEGORY_LABELS: Record<Category, string> = {
   capitals: 'Capitales',
   flags: 'Drapeaux',
   cities: 'Villes',
+  population: 'Population',
 };
 
 interface Props {
@@ -53,7 +56,10 @@ export function ResetProgress({ world, zones, onReset }: Props) {
         ? {}
         : {
             // Les villes d'un pays sont effacées avec lui (leurs cartes portent l'identifiant de la ville).
-            entityIds: new Set((zone?.entityIds ?? []).flatMap((id) => [id, ...(world.citiesByCountry.get(id) ?? []).map((city) => city.id)])),
+            entityIds: new Set([
+              ...(zone?.entityIds ?? []).flatMap((id) => [id, ...(world.citiesByCountry.get(id) ?? []).map((city) => city.id)]),
+              ...itemIds(world, 'region-population', zone?.entityIds ?? []),
+            ]),
             ...(category === 'all' ? {} : { skills: new Set(CATEGORY_SKILLS[category]) }),
           };
     const label =

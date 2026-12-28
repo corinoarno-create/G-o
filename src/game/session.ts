@@ -8,6 +8,7 @@ import type { MasteryLevel } from '../engine/srs.ts';
 import { matchAnswer, normalize } from '../engine/text-match.ts';
 import { capitalAnswers, countryAnswers, rivalAnswers, type ExerciseId } from './exercises.ts';
 import { cityAnswers, cityRivals } from './items.ts';
+import { formatPopulation, isPopulationExercise, judgePopulation, parsePopulation, roundPopulation, type PopulationJudgement } from './population.ts';
 import type { QuestionRef } from './questions.ts';
 import { shuffle, type Rng } from './selection.ts';
 
@@ -53,6 +54,8 @@ export interface Evaluation {
   typed?: string;
   /** Longueur du nom attendu (pour corriger le temps de saisie). */
   answerLength?: number;
+  /** Population : réponse comparée au vrai chiffre (absent sans réponse). */
+  population?: PopulationJudgement;
 }
 
 const PRAISES = ['Bravo !', 'Exact !', 'Parfait !', 'Bien vu !', 'Excellent !'];
@@ -152,6 +155,29 @@ export function evaluateAnswer(
     };
   }
 
+  // Population : une estimation, jugée en pourcentage. Le message dit dans quel sens chercher.
+  if (isPopulationExercise(exercise)) {
+    const guess = parsePopulation(input.text);
+    const judgement = guess === null ? undefined : judgePopulation(guess, entity.population ?? 0);
+    const expected = formatPopulation(roundPopulation(entity.population ?? 0));
+    let message = 'Voici la bonne réponse.';
+    if (judgement?.bullseye) message = 'En plein dans le mille !';
+    else if (judgement?.correct) message = 'Bien estimé !';
+    else if (judgement) {
+      const direction = judgement.guess > judgement.actual ? 'moins' : 'plus';
+      message = judgement.near ? `Presque ! C’est un peu ${direction}.` : `C’est ${direction}.`;
+    }
+    return {
+      correct: judgement?.correct ?? false,
+      mode: 'number',
+      expected,
+      answerLabel: expected,
+      message,
+      typed: input.text,
+      ...(judgement && { population: judgement }),
+    };
+  }
+
   // Saisie : nom du pays, de la capitale ou de la ville.
   const { expected, accepted, rivals, label, other } = typedTarget(exercise, entity, world, city);
   const match = matchAnswer(input.text, accepted, rivals);
@@ -215,6 +241,7 @@ export function summarize(log: SessionLogEntry[], durationMs: number): SessionSu
     .map((entry) => entry.distanceKm)
     .filter((d): d is number => d !== undefined && Number.isFinite(d));
   const promoted = first.flatMap((entry) => {
+    if (isPopulationExercise(entry.exercise)) return []; // une estimation n'est pas un acquis
     const { masteryBefore: before, masteryAfter: after } = entry;
     if (!before || !after || MASTERY_RANK[after] <= MASTERY_RANK[before] || MASTERY_RANK[after] < 2) return [];
     return [{ exercise: entry.exercise, entityId: entry.entityId, level: after }];

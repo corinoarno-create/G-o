@@ -1,6 +1,6 @@
 // Composition des manches : révisions du jour (accueil, § 7) et manches choisies dans une région du carnet (§ 6).
 import type { WorldData } from '../data/world.ts';
-import { isDue, parseCardKey, trackOf, type Track } from '../engine/srs.ts';
+import { isDue, isScheduled, parseCardKey, trackOf, type Track } from '../engine/srs.ts';
 import type { Zone } from '../map/zones.ts';
 import type { CardRecord } from '../storage/schema.ts';
 import type { ChallengePlay } from '../challenge/types.ts';
@@ -35,7 +35,7 @@ export function dueQuestions(
   track: Track = 'carnet',
 ): QuestionRef[] {
   return [...cards.values()]
-    .filter((record) => record.card.reps > 0 && isDue(record.card, now) && trackOf(parseCardKey(record.key).skill) === track)
+    .filter((record) => record.card.reps > 0 && isDue(record.card, now) && trackOf(parseCardKey(record.key).skill) === track && isScheduled(parseCardKey(record.key).skill))
     .sort((a, b) => a.card.dueAt.getTime() - b.card.dueAt.getTime())
     .map((record) => {
       const { entityId, skill } = parseCardKey(record.key);
