@@ -39,7 +39,7 @@
 }
 
 .progress__card--wide,
-.progress__figures {
+.progress__week {
   grid-column: 1 / -1;
 }
 
@@ -70,7 +70,7 @@
 /* Chiffres clés : des étiquettes posées en ligne */
 .progress__figures {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -97,137 +97,117 @@
   font-weight: 700;
 }
 
-/* Graphiques */
-.chart {
-  width: 100%;
-}
-
-.chart svg {
-  display: block;
-  overflow: visible;
-}
-
-.chart-grid line {
-  stroke: var(--paper-edge);
-  stroke-width: 1;
-  stroke-dasharray: 2 3;
-}
-
-.chart-grid text,
-.chart-axis {
-  font: 600 11px var(--font-body);
-  fill: var(--ink-soft);
-}
-
-.chart-baseline {
-  stroke: var(--ink-soft);
-  stroke-width: 1.2;
-}
-
-.chart-value,
-.chart-direct {
-  font: 800 12px var(--font-body);
-  fill: var(--ink);
-}
-
-.chart-hover:hover path,
-.chart-hover:hover circle:last-of-type {
-  filter: brightness(0.88);
-}
-
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.chart-legend li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.chart-legend__swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-}
-
-.chart-legend__swatch.is-line {
-  height: 3px;
-  width: 16px;
-  border-radius: 2px;
-}
-
-/* Maîtrise : une rampe d'un seul bleu, du neuf (papier) au maîtrisé (foncé) */
-.mastery-mastered {
-  background: #2f6db5;
-}
-
-.mastery-acquired {
-  background: color-mix(in srgb, #2f6db5 55%, var(--paper-light));
-}
-
-.mastery-learning {
-  background: color-mix(in srgb, #2f6db5 25%, var(--paper-light));
-}
-
-.mastery-new {
-  background: var(--paper-dark);
-}
-
 .progress__columns {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px 32px;
 }
 
-.mastery-row {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) 44px;
-  align-items: center;
-  gap: 10px;
-  margin: 6px 0;
-  font-size: 0.9rem;
+.progress__week h2 {
+  margin: 0 0 8px;
+  font-size: 2rem;
 }
 
-.mastery-row__label {
+.progress__figure .progress__better,
+.progress__better {
+  color: var(--stamp-green);
+  font-weight: 800;
+}
+
+.progress__soft {
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+}
+
+.progress__value {
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress__counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 0.9rem;
   font-weight: 700;
 }
 
-.mastery-row__bar {
+/* Lignes avec un bouton (à relancer, records) */
+.progress__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress__row {
   display: flex;
-  gap: 2px;
-  height: 14px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--paper-edge);
 }
 
-.mastery-row__bar span {
-  flex-basis: 0;
-  min-width: 2px;
+.progress__row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.mastery-row__bar span:first-child {
-  border-radius: 4px 0 0 4px;
-}
-
-.mastery-row__bar span:last-child {
-  border-radius: 0 4px 4px 0;
-}
-
-.mastery-row__bar span:only-child {
-  border-radius: 4px;
-}
-
-.mastery-row__value {
-  text-align: right;
+.progress__time {
+  margin-right: 6px;
+  color: var(--teal);
+  font-size: 1rem;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+}
+
+.progress__more summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+/* Blocs repliés : chiffres précis et données */
+.progress__fold > summary {
+  cursor: pointer;
+}
+
+.progress__fold > summary h2 {
+  display: inline;
+  font-size: 1.7rem;
+}
+
+.progress__region {
+  border-top: 1px dashed var(--paper-edge);
+  padding: 8px 0;
+}
+
+.progress__region summary {
+  cursor: pointer;
+}
+
+.progress__region summary > * {
+  margin-right: 12px;
+}
+
+.progress__capitals {
+  max-width: 560px;
+  margin: 8px 0 14px;
+  padding-left: 34px;
+  font-size: 0.9rem;
+}
+
+.progress__capitals li > span:last-child {
+  float: right;
+}
+
+.progress__capitals li {
+  padding: 3px 0;
+  border-bottom: 1px dashed var(--paper-edge);
 }
 
 /* Points faibles */
@@ -252,13 +232,6 @@
 .progress__weak-skill {
   color: var(--ink-soft);
   font-size: 0.85rem;
-}
-
-.progress__weak-lapses {
-  margin-left: auto;
-  color: var(--wrong-ink);
-  font-size: 0.8rem;
-  font-weight: 700;
 }
 
 /* Repartir de zéro */
@@ -346,91 +319,10 @@
   }
 
   .progress__figures {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
   }
 
-  .mastery-row {
-    grid-template-columns: 112px minmax(0, 1fr) 40px;
-    font-size: 0.84rem;
+  .progress__figure strong {
+    font-size: 2rem;
   }
-}
-
-/* Volet Expert : doré, à part du carnet. */
-.progress__expert {
-  color: #8a5f06;
-}
-
-/* Villes (Expert) : par continent, à déplier pour voir les pays. */
-.progress__cities {
-  border-top: 1px dashed color-mix(in srgb, var(--ink) 25%, transparent);
-  padding: 4px 0;
-}
-
-.progress__cities summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.progress__cities summary::-webkit-details-marker {
-  display: none;
-}
-
-.progress__cities[open] summary {
-  margin-bottom: 4px;
-}
-
-.city-bar {
-  display: grid;
-  grid-template-columns: minmax(110px, 1fr) 2fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 3px 0;
-  font-size: 0.92rem;
-}
-
-.city-bar.is-small {
-  padding-left: 16px;
-  font-size: 0.82rem;
-  color: var(--ink-soft);
-}
-
-.city-bar__label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 700;
-}
-
-.city-bar__label svg {
-  color: #8a5f06;
-}
-
-.city-bar__track {
-  height: 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ink) 12%, transparent);
-  overflow: hidden;
-}
-
-.city-bar__track span {
-  display: block;
-  height: 100%;
-  background: #c9961f;
-}
-
-.city-bar__value {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.progress__cities summary .city-bar__label::before {
-  content: '▸';
-  display: inline-block;
-  width: 12px;
-  color: var(--ink-soft);
-  transition: transform 150ms ease;
-}
-
-.progress__cities[open] summary .city-bar__label::before {
-  transform: rotate(90deg);
 }

@@ -1,0 +1,44 @@
+/* Temps des manches : top 5 et derniers temps. */
+.times {
+  text-align: left;
+  font-size: 0.9rem;
+}
+
+.times__list {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.times__list--recent {
+  padding-left: 0;
+  list-style: none;
+}
+
+.times__list li {
+  padding: 4px 6px;
+  border-bottom: 1px dashed var(--paper-edge);
+}
+
+.times__list li > * {
+  margin-right: 10px;
+}
+
+.times__list li.is-current {
+  background: color-mix(in srgb, var(--gold) 35%, transparent);
+  border-radius: 6px;
+}
+
+.times__date {
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+}
+
+.times__history {
+  margin-top: 8px;
+}
+
+.times__history summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink-soft);
+}

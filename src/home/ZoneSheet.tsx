@@ -27,6 +27,9 @@ import { countryZone, type Zone } from '../map/zones.ts';
 import { getSetting, putSetting } from '../storage/db.ts';
 import { progressDb } from '../storage/progress-db.ts';
 import type { CardRecord } from '../storage/schema.ts';
+import { isTimedExercise, runSize, runTimesKey, type RunTime } from '../times/run-times.ts';
+import { RunTimes } from '../times/RunTimes.tsx';
+import { loadRuns } from '../times/store.ts';
 import { ArrowIcon, BackIcon, CloseIcon, SealIcon, TrophyIcon } from '../ui/icons.tsx';
 import { drawChallenge } from '../challenge/challenges.ts';
 import { connectedAccount, useSync } from '../sync/sync.ts';
@@ -143,6 +146,19 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
   const available = availableFor(choice.content, counts);
   const questions = choice.count === 'all' ? available : Math.min(choice.count, available);
   const noun = NOUNS[choice.category];
+  // Mes temps pour la manche choisie (Initié) : même exercice, même zone, même nombre de questions.
+  const size = isTimedExercise(exercise.id) ? runSize(questions, counts.total) : null;
+  const timesKey = size === null ? null : runTimesKey(exercise.id, zone.id, size);
+  const [times, setTimes] = useState<{ key: string; runs: RunTime[] } | null>(null);
+  useEffect(() => {
+    if (!timesKey) return undefined;
+    let cancelled = false;
+    void loadRuns(timesKey).then((runs) => !cancelled && setTimes({ key: timesKey, runs }));
+    return () => {
+      cancelled = true;
+    };
+  }, [timesKey]);
+  const runs = times && times.key === timesKey ? times.runs : null;
   // Recherche : on filtre les pays par leur nom (ou un autre nom accepté), aux accents près.
   const search = normalize(countrySearch);
   const shownCountries = search
@@ -458,6 +474,12 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
                 ? `${questions} question${questions > 1 ? 's' : ''} · ${exercise.label} · ${zone.label}`
                 : EMPTY_MESSAGES[choice.content]}
             </p>
+            {runs && (
+              <>
+                <p class="zone__label">Mes meilleurs temps · {size === 'all' ? `tout (${questions})` : `${size} questions`}</p>
+                {runs.length > 0 ? <RunTimes runs={runs} /> : <p class="zone__help">Pas encore de temps : termine une manche pour lancer ton top 5.</p>}
+              </>
+            )}
           </div>
         ) : (
           <div role="tabpanel" class="zone__panel">

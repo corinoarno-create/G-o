@@ -16,6 +16,7 @@ import { requestSync, useSync } from './sync/sync.ts';
 import { ChallengeScreen } from './challenge/ChallengeScreen.tsx';
 import { ChallengesScreen } from './challenge/ChallengesScreen.tsx';
 import { finishChallenge, playFromGame } from './challenge/challenges.ts';
+import { saveRun, type FinishedRun } from './times/store.ts';
 import { connectedAccount } from './sync/sync.ts';
 
 type Screen =
@@ -26,7 +27,7 @@ type Screen =
   | { kind: 'loading' }
   | { kind: 'discover'; discovery: PreparedDiscovery }
   | { kind: 'game'; game: PreparedGame }
-  | { kind: 'end'; game: PreparedGame; summary: SessionSummary; notice?: string }
+  | { kind: 'end'; game: PreparedGame; summary: SessionSummary; notice?: string; times?: FinishedRun }
   | { kind: 'challenge'; id: string; justPlayed?: boolean }
   | { kind: 'challenges' };
 
@@ -128,12 +129,21 @@ export function App() {
             game={screen.game}
             onFinish={(summary) => {
               const { game } = screen;
-              // Les réponses sont enregistrées : on les envoie vers mes autres appareils.
-              void requestSync({ force: true });
               if (!game.challenge) {
-                setScreen({ kind: 'end', game, summary });
+                // On garde le temps de la manche, puis on envoie tout vers mes autres appareils.
+                void saveRun(world, game, summary)
+                  .catch((reason: unknown) => {
+                    console.error('Temps non enregistré', reason);
+                    return null;
+                  })
+                  .then((times) => {
+                    setScreen({ kind: 'end', game, summary, ...(times && { times }) });
+                    void requestSync({ force: true });
+                  });
                 return;
               }
+              // Les réponses sont enregistrées : on les envoie vers mes autres appareils.
+              void requestSync({ force: true });
               const play = game.challenge;
               setScreen({ kind: 'loading' });
               void finishChallenge(play, summary).then((sent) =>
@@ -180,6 +190,7 @@ export function App() {
             }
             onExit={home}
             notice={screen.notice}
+            times={screen.times}
             onChallenge={
               connectedAccount() && playFromGame(screen.game)
                 ? () => {

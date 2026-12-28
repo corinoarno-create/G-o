@@ -4,8 +4,10 @@
 // - carte mémoire : la plus récemment révisée l'emporte ;
 // - journal des réponses : on réunit les deux, sans doublon ;
 // - réglages et temps de référence : la dernière modification l'emporte ;
+// - temps des manches : on réunit les deux historiques (meilleurs et derniers temps) ;
 // - remises à zéro : on les réunit, et elles effacent partout ce qui date d'avant elles.
 import type { Skill } from '../engine/srs.ts';
+import { mergeRuns, RUN_TIMES_PREFIX, type RunTime } from '../times/run-times.ts';
 import type { CardRecord, ResetRecord, ReviewRecord, SettingRecord, TimingRecord } from './schema.ts';
 
 /** Date de dernière révision d'une carte (ms), -∞ si elle n'a jamais été révisée. */
@@ -53,9 +55,21 @@ export const newerCard = (mine: CardRecord, theirs: CardRecord): CardRecord =>
 /**
  * Entre deux versions d'un réglage ou de temps de référence, la plus récemment modifiée
  * (à égalité, ou sans date, la première : c'est ce qu'on a déjà ici).
+ * Exception : les historiques de temps des manches sont réunis, pour ne perdre aucun record.
  */
-export const newerRecord = <T extends SettingRecord | TimingRecord>(mine: T, theirs: T): T =>
-  (theirs.updatedAt ?? 0) > (mine.updatedAt ?? 0) ? theirs : mine;
+export const newerRecord = <T extends SettingRecord | TimingRecord>(mine: T, theirs: T): T => {
+  if ('value' in mine && 'value' in theirs && mine.key.startsWith(RUN_TIMES_PREFIX)) return mergeRunRecords(mine, theirs) as T;
+  return (theirs.updatedAt ?? 0) > (mine.updatedAt ?? 0) ? theirs : mine;
+};
+
+/** Réunit deux historiques de temps ; rend `mine` tel quel s'il contient déjà tout (rien à réécrire). */
+function mergeRunRecords(mine: SettingRecord, theirs: SettingRecord): SettingRecord {
+  const runsOf = (record: SettingRecord) => (Array.isArray(record.value) ? (record.value as RunTime[]) : []);
+  const value = mergeRuns(runsOf(mine), runsOf(theirs));
+  const known = new Set(runsOf(mine).map((run) => run.at));
+  if (value.length === known.size && value.every((run) => known.has(run.at))) return mine;
+  return { key: mine.key, value, updatedAt: Math.max(mine.updatedAt ?? 0, theirs.updatedAt ?? 0) };
+}
 
 /** Fusionne deux listes d'enregistrements par clé, avec la règle donnée. */
 export function mergeByKey<T extends { key: string }>(mine: readonly T[], theirs: readonly T[], pick: (a: T, b: T) => T): T[] {

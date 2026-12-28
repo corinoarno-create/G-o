@@ -3,6 +3,10 @@
 import { useMemo } from 'preact/hooks';
 import type { WorldData } from '../data/world.ts';
 import { MASTERY_LABELS } from '../engine/srs.ts';
+import { formatDuration } from '../lib/duration.ts';
+import { BEST_RUNS, rankOf } from '../times/run-times.ts';
+import { RunTimes } from '../times/RunTimes.tsx';
+import type { FinishedRun } from '../times/store.ts';
 import type { QuestionRef } from './questions.ts';
 import type { SessionSummary } from './session.ts';
 import { answerLabel } from './items.ts';
@@ -20,12 +24,16 @@ interface Props {
   notice?: string;
   /** Lancer un défi avec cette série (si on est connecté et qu'elle ne mêle pas les exercices). */
   onChallenge?: () => void;
+  /** Mes temps pour cette manche (mode Initié), avec celui que je viens de faire. */
+  times?: FinishedRun;
 }
 
-function formatDuration(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  return minutes ? `${minutes} min ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`;
+/** Titre du bloc des temps selon la place obtenue. */
+function timesHeadline({ runs, current }: FinishedRun): string {
+  if (runs.length === 1) return 'Premier temps enregistré !';
+  const rank = rankOf(runs, current.at);
+  if (rank === 1) return 'Nouveau record !';
+  return rank <= BEST_RUNS ? `${rank}e meilleur temps !` : 'Mes meilleurs temps';
 }
 
 /** Titre selon le résultat, toujours positif. */
@@ -39,7 +47,7 @@ function headline(accuracy: number): string {
 /** Confettis aux couleurs de l'aquarelle. */
 const CONFETTI_COLORS = ['#e3b76b', '#a8c28a', '#e7a7a0', '#9dc3dd', '#c9a8d4', '#c8623b'];
 
-export function EndScreen({ world, title, summary, onReplayMissed, onRestart, restartLabel, onExit, notice, onChallenge }: Props) {
+export function EndScreen({ world, title, summary, onReplayMissed, onRestart, restartLabel, onExit, notice, onChallenge, times }: Props) {
   /** Ce qu'il fallait répondre, selon l'exercice : « Lima (Pérou) », « Pérou »… */
   const answerOf = ({ exercise, entityId }: QuestionRef) => {
     if (exercise === 'flag-to-country' || exercise === 'country-to-flag') return `${answerLabel(world, exercise, entityId)} (drapeau)`;
@@ -104,6 +112,13 @@ export function EndScreen({ world, title, summary, onReplayMissed, onRestart, re
             </div>
           )}
         </dl>
+
+        {times && (
+          <section class="end__section">
+            <h2>{timesHeadline(times)}</h2>
+            <RunTimes runs={times.runs} currentAt={times.current.at} />
+          </section>
+        )}
 
         {summary.promoted.length > 0 && (
           <section class="end__section">

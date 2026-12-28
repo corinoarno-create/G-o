@@ -1,201 +1,234 @@
-// Statistiques de la page « Ma progression » (lot C), calculées à partir des cartes mémoire et du
-// journal des réponses. Fonctions pures : l'affichage est dans ProgressScreen.tsx.
-import { CONTINENT_LABELS } from '../data/labels.ts';
-import type { ContinentId } from '../data/types.ts';
+// Calculs de la page « Ma progression » : de quoi me challenger (refonte du 28/12/2026).
+// Fonctions pures, à partir des cartes mémoire et du journal ; l'affichage est dans ProgressScreen.tsx.
 import type { WorldData } from '../data/world.ts';
-import { median, type AnswerMode } from '../engine/grading.ts';
-import { cardKey, masteryOf, parseCardKey, SKILL_LABELS, trackOf, type MasteryLevel, type Skill } from '../engine/srs.ts';
+import { median } from '../engine/grading.ts';
+import { masteryOf, parseCardKey, trackOf, type MemoryCard, type Skill, type Srs } from '../engine/srs.ts';
 import { EXERCISES, type ExerciseId } from '../game/exercises.ts';
+import { itemCountry, itemIds } from '../game/items.ts';
 import { EXERCISES_FOR_SKILL } from '../game/questions.ts';
 import { weakness } from '../game/selection.ts';
+import type { Zone } from '../map/zones.ts';
 import type { CardRecord, ReviewRecord } from '../storage/schema.ts';
-import { zoneCityCountries, type CountryCities } from '../home/zone-stats.ts';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Nombre de jours de l'histogramme d'activité. */
-export const ACTIVITY_DAYS = 30;
-/** Nombre de semaines de la courbe des temps. */
-export const SPEED_WEEKS = 8;
-/** Nombre de jours de la prévision des révisions. */
-export const UPCOMING_DAYS = 7;
-/** Nombre de points faibles listés. */
+/** Nombre de points faibles listés, et travaillés d'un coup. */
 export const WEAK_COUNT = 10;
+/** Nombre de propositions « À relancer ». */
+export const NEGLECTED_COUNT = 5;
+/** Période sur laquelle on regarde ce que je joue peu, et mes temps de réponse. */
+export const RECENT_DAYS = 30;
+/** Écart d'une capitale : moyenne de ses derniers placements (elle suit ainsi mes progrès). */
+export const PLACEMENTS_KEPT = 3;
 
-export type MasteryCounts = Record<MasteryLevel, number> & { total: number };
-
-export interface ProgressStats {
-  figures: {
-    /** Jours où j'ai répondu à au moins une question. */
-    daysPlayed: number;
-    /** Réponses données (premiers essais, nouveaux essais compris). */
-    answers: number;
-    /** Part de premières réponses justes sur les 30 derniers jours (null sans réponse). */
-    accuracy: number | null;
-    acquired: number;
-    mastered: number;
-  };
-  /** Premières réponses justes et fausses, jour par jour (le plus ancien d'abord). */
-  activity: Array<{ day: Date; correct: number; wrong: number }>;
-  /** Par compétence ; celles du volet Expert sont marquées (affichées à part). */
-  masteryBySkill: Array<{ skill: Skill; label: string; counts: MasteryCounts; expert: boolean }>;
-  /** Par continent : le carnet seul (sans l'expert), comme sur l'accueil. */
-  masteryByContinent: Array<{ id: ContinentId; label: string; counts: MasteryCounts }>;
-  /** Temps médians (ms) semaine par semaine, et écart médian (km) pour « Placer la capitale ». */
-  speed: Array<{ weekStart: Date; medians: Record<AnswerMode, number | null>; capitalKm: number | null }>;
-  /** Révisions prévues jour par jour ; le premier jour compte aussi celles en retard. */
-  upcoming: Array<{ day: Date; count: number }>;
-  weak: Array<{ entityId: string; skill: Skill; exercise: ExerciseId; lapses: number; mastery: MasteryLevel }>;
-  /** Villes (mode Expert) par continent, puis pays par pays : une ville compte quand je sais la placer et la nommer. */
-  citiesByContinent: Array<{ id: ContinentId; label: string; acquired: number; total: number; seals: number; countries: CountryCities[] }>;
-}
-
-/** Minuit (heure locale) du jour donné. */
-export function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-/** Lundi (minuit) de la semaine du jour donné. */
-export function startOfWeek(date: Date): Date {
-  const day = startOfDay(date);
-  const offset = (day.getDay() + 6) % 7; // lundi = 0
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() - offset);
+/** Minuit (heure locale) du jour donné, décalé de quelques jours. */
+export function startOfDay(date: Date, offsetDays = 0): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays);
 }
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+const mean = (values: number[]): number | null => (values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null);
 
-const emptyCounts = (): MasteryCounts => ({ new: 0, learning: 0, acquired: 0, mastered: 0, total: 0 });
+/** Continents du jeu (l'Antarctique n'a pas de case dans le carnet). */
+export const regionsOf = (zones: Zone[]): Zone[] => zones.filter((zone) => zone.kind === 'continent' && zone.id !== 'antarctica');
 
-/** Exercice qui représente une compétence (pour savoir si une entité y est éligible, et pour la rejouer). */
+/** Exercice qui représente une compétence (pour la rejouer). */
 export const exerciseOfSkill = (skill: Skill): ExerciseId => EXERCISES_FOR_SKILL[skill][0]!;
 
-export function buildProgressStats(world: WorldData, cards: Map<string, CardRecord>, reviews: ReviewRecord[], now: Date): ProgressStats {
-  const today = startOfDay(now);
-  const skills = Object.keys(SKILL_LABELS) as Skill[];
+/** Exercice d'une réponse : le drapeau se joue dans les deux sens, que la façon de répondre distingue. */
+export const exerciseOfReview = (review: Pick<ReviewRecord, 'skill' | 'mode'>): ExerciseId =>
+  review.skill === 'flag' && review.mode === 'choice' ? 'country-to-flag' : exerciseOfSkill(review.skill);
 
-  // Maîtrise de chaque carte possible, par compétence et par continent.
-  const bySkill = new Map(skills.map((skill) => [skill, emptyCounts()]));
-  const byContinent = new Map<ContinentId, MasteryCounts>();
-  for (const entity of world.countries) {
-    if (entity.continent === 'antarctica') continue;
-    for (const skill of skills) {
-      if (!EXERCISES[exerciseOfSkill(skill)].eligible(entity)) continue;
-      const record = cards.get(cardKey(entity.id, skill));
-      const level = record ? masteryOf(record.card) : 'new';
-      const skillCounts = bySkill.get(skill)!;
-      skillCounts[level] += 1;
-      skillCounts.total += 1;
-      if (trackOf(skill) === 'expert') continue;
-      const continentCounts = byContinent.get(entity.continent) ?? emptyCounts();
-      continentCounts[level] += 1;
-      continentCounts.total += 1;
-      byContinent.set(entity.continent, continentCounts);
-    }
-  }
-  // Villes (mode Expert) : comptées par compétence seulement (l'expert ne compte pas par continent).
-  for (const city of world.cities) {
-    for (const skill of ['locate-city', 'name-city'] as const) {
-      const record = cards.get(cardKey(city.id, skill));
-      const level = record ? masteryOf(record.card) : 'new';
-      const skillCounts = bySkill.get(skill)!;
-      skillCounts[level] += 1;
-      skillCounts.total += 1;
-    }
-  }
-  const totals = [...bySkill.values()].reduce(
-    (sum, counts) => ({ acquired: sum.acquired + counts.acquired, mastered: sum.mastered + counts.mastered }),
-    { acquired: 0, mastered: 0 },
-  );
+// --- Mes 7 derniers jours ----------------------------------------------------------------------
 
-  // Activité : premières réponses des 30 derniers jours.
-  const firstStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (ACTIVITY_DAYS - 1));
-  const activity = Array.from({ length: ACTIVITY_DAYS }, (_, i) => ({
-    day: new Date(firstStart.getFullYear(), firstStart.getMonth(), firstStart.getDate() + i),
-    correct: 0,
-    wrong: 0,
-  }));
-  const activityIndex = new Map(activity.map((entry, i) => [dayKey(entry.day), i]));
-  const days = new Set<string>();
+export interface PeriodStats {
+  daysPlayed: number;
+  /** Questions jouées (premières réponses). */
+  questions: number;
+  /** Part de réussite du premier coup (null sans question). */
+  accuracy: number | null;
+  /** Éléments devenus « acquis » pendant la période. */
+  acquired: number;
+}
+
+/**
+ * Les 7 derniers jours et les 7 d'avant. Des périodes glissantes plutôt que des semaines du lundi au dimanche :
+ * on compare toujours autant de jours.
+ */
+export function comparePeriods(reviews: ReviewRecord[], srs: Srs, now: Date): { current: PeriodStats; previous: PeriodStats } {
+  const start = startOfDay(now, -6);
+  const previousStart = startOfDay(now, -13);
+  const played = (from: Date, to: Date | null) => {
+    const inside = reviews.filter((r) => r.at >= from && (!to || r.at < to));
+    const first = inside.filter((r) => r.firstAttempt);
+    return {
+      daysPlayed: new Set(inside.map((r) => dayKey(r.at))).size,
+      questions: first.length,
+      accuracy: first.length ? first.filter((r) => r.correct).length / first.length : null,
+    };
+  };
+
+  // Le journal garde les notes, pas le niveau de maîtrise : on rejoue l'histoire des cartes récentes.
+  const recentKeys = new Set(reviews.filter((r) => r.at >= previousStart && r.grade).map((r) => r.cardKey));
+  const histories = new Map<string, ReviewRecord[]>();
   for (const review of reviews) {
-    days.add(dayKey(review.at));
-    if (!review.firstAttempt) continue;
-    const index = activityIndex.get(dayKey(review.at));
-    if (index === undefined) continue;
-    if (review.correct) activity[index]!.correct += 1;
-    else activity[index]!.wrong += 1;
+    if (!review.grade || !recentKeys.has(review.cardKey)) continue;
+    const list = histories.get(review.cardKey);
+    if (list) list.push(review);
+    else histories.set(review.cardKey, [review]);
   }
-  const recentCorrect = activity.reduce((sum, entry) => sum + entry.correct, 0);
-  const recentTotal = activity.reduce((sum, entry) => sum + entry.correct + entry.wrong, 0);
+  const isStrong = (card: MemoryCard | null) => card !== null && ['acquired', 'mastered'].includes(masteryOf(card));
+  let acquired = 0;
+  let previousAcquired = 0;
+  for (const history of histories.values()) {
+    history.sort((a, b) => a.at.getTime() - b.at.getTime());
+    let card: MemoryCard | null = null;
+    let atPreviousStart = false;
+    let atStart = false;
+    for (const review of history) {
+      card = srs.review(card ?? srs.newCard(review.at), review.grade!, review.at).card;
+      if (review.at < previousStart) atPreviousStart = isStrong(card);
+      if (review.at < start) atStart = isStrong(card);
+    }
+    if (isStrong(card) && !atStart) acquired += 1;
+    if (atStart && !atPreviousStart) previousAcquired += 1;
+  }
 
-  // Temps médians par semaine : premières réponses justes, sans indice.
-  const thisWeek = startOfWeek(now);
-  const weeks = Array.from({ length: SPEED_WEEKS }, (_, i) => {
-    const start = new Date(thisWeek.getFullYear(), thisWeek.getMonth(), thisWeek.getDate() - 7 * (SPEED_WEEKS - 1 - i));
-    return { weekStart: start, samples: { pin: [] as number[], type: [] as number[], choice: [] as number[] }, km: [] as number[] };
-  });
-  const weekIndex = new Map(weeks.map((week, i) => [dayKey(week.weekStart), i]));
+  return {
+    current: { ...played(start, null), acquired },
+    previous: { ...played(previousStart, start), acquired: previousAcquired },
+  };
+}
+
+// --- À relancer --------------------------------------------------------------------------------
+
+export interface NeglectedItem {
+  exercise: ExerciseId;
+  zone: Zone;
+  /** Dernière fois que je l'ai joué (null : jamais). */
+  lastAt: Date | null;
+  /** Questions jouées ces 30 derniers jours. */
+  recent: number;
+  /** Nombre d'éléments de la région pour cet exercice. */
+  total: number;
+}
+
+/**
+ * Exercices × régions que je joue le moins : d'abord ceux où j'ai le moins joué ces 30 derniers jours (rapporté au
+ * nombre d'éléments), puis les plus anciens. Les propositions varient l'exercice et la région. L'Expert n'est
+ * proposé que si j'y ai déjà joué.
+ */
+export function neglected(world: WorldData, zones: Zone[], reviews: ReviewRecord[], now: Date, count = NEGLECTED_COUNT): NeglectedItem[] {
+  const since = startOfDay(now, -RECENT_DAYS);
+  const expertPlayed = reviews.some((r) => trackOf(r.skill) === 'expert');
+  const played = new Map<string, { lastAt: Date; recent: number }>();
   for (const review of reviews) {
     if (!review.firstAttempt) continue;
-    const week = weeks[weekIndex.get(dayKey(startOfWeek(review.at))) ?? -1];
-    if (!week) continue;
-    if (review.correct && !review.usedHint) week.samples[review.mode].push(review.responseMs);
-    if (review.skill === 'locate-capital' && review.distanceKm !== undefined) week.km.push(review.distanceKm);
+    const key = `${exerciseOfReview(review)}|${itemCountry(world, review.entityId)?.continent}`;
+    const entry = played.get(key) ?? { lastAt: review.at, recent: 0 };
+    if (review.at > entry.lastAt) entry.lastAt = review.at;
+    if (review.at >= since) entry.recent += 1;
+    played.set(key, entry);
   }
-  const speed = weeks.map((week) => ({
-    weekStart: week.weekStart,
-    medians: { pin: median(week.samples.pin), type: median(week.samples.type), choice: median(week.samples.choice) },
-    capitalKm: median(week.km),
-  }));
+  const candidates = (Object.keys(EXERCISES) as ExerciseId[])
+    .filter((exercise) => expertPlayed || trackOf(EXERCISES[exercise].skill) === 'carnet')
+    .flatMap((exercise) =>
+      regionsOf(zones).map((zone): NeglectedItem => {
+        const entry = played.get(`${exercise}|${zone.id}`);
+        return { exercise, zone, lastAt: entry?.lastAt ?? null, recent: entry?.recent ?? 0, total: itemIds(world, exercise, zone.entityIds).length };
+      }),
+    )
+    .filter((item) => item.total > 0)
+    .sort((a, b) => a.recent / a.total - b.recent / b.total || (a.lastAt?.getTime() ?? 0) - (b.lastAt?.getTime() ?? 0));
 
-  // Révisions à venir.
-  const upcoming = Array.from({ length: UPCOMING_DAYS }, (_, i) => ({
-    day: new Date(today.getFullYear(), today.getMonth(), today.getDate() + i),
-    count: 0,
-  }));
-  for (const record of cards.values()) {
-    if (record.card.reps === 0) continue;
-    const index = Math.max(0, Math.floor((startOfDay(record.card.dueAt).getTime() - today.getTime()) / DAY_MS + 0.5));
-    if (index < UPCOMING_DAYS) upcoming[index]!.count += 1;
+  const chosen: NeglectedItem[] = [];
+  while (chosen.length < count) {
+    const free = candidates.filter((item) => !chosen.includes(item));
+    const next =
+      free.find((item) => chosen.every((c) => c.exercise !== item.exercise && c.zone.id !== item.zone.id)) ??
+      free.find((item) => chosen.every((c) => c.exercise !== item.exercise)) ??
+      free[0];
+    if (!next) break;
+    chosen.push(next);
   }
+  return chosen;
+}
 
-  // Points faibles : cartes déjà vues, classées comme le contenu « Points faibles » du constructeur.
-  const weak = [...cards.values()]
-    .filter((record) => record.card.reps > 0 && masteryOf(record.card) !== 'mastered' && (world.byId.has(record.entityId) || world.cityById.has(record.entityId)))
+// --- À renforcer -------------------------------------------------------------------------------
+
+export interface WeakItem {
+  entityId: string;
+  skill: Skill;
+  exercise: ExerciseId;
+  lapses: number;
+}
+
+/** Cartes déjà vues les plus fragiles, classées comme le contenu « Points faibles » d'une manche. */
+export function weakItems(world: WorldData, cards: Map<string, CardRecord>, now: Date): WeakItem[] {
+  return [...cards.values()]
+    .filter((record) => record.card.reps > 0 && masteryOf(record.card) !== 'mastered' && itemCountry(world, record.entityId) !== undefined)
     .sort((a, b) => weakness(b.card, now) - weakness(a.card, now))
     .slice(0, WEAK_COUNT)
     .map((record) => {
       const { entityId, skill } = parseCardKey(record.key);
-      return { entityId, skill, exercise: exerciseOfSkill(skill), lapses: record.card.lapses, mastery: masteryOf(record.card) };
+      return { entityId, skill, exercise: exerciseOfSkill(skill), lapses: record.card.lapses };
     });
+}
 
-  return {
-    figures: {
-      daysPlayed: days.size,
-      answers: reviews.length,
-      accuracy: recentTotal ? recentCorrect / recentTotal : null,
-      acquired: totals.acquired,
-      mastered: totals.mastered,
-    },
-    activity,
-    masteryBySkill: skills.map((skill) => ({ skill, label: SKILL_LABELS[skill], counts: bySkill.get(skill)!, expert: trackOf(skill) === 'expert' })),
-    masteryByContinent: (['europe', 'americas', 'africa', 'asia', 'oceania'] as ContinentId[]).map((id) => ({
-      id,
-      label: CONTINENT_LABELS[id],
-      counts: byContinent.get(id) ?? emptyCounts(),
-    })),
-    citiesByContinent: (['europe', 'americas', 'africa', 'asia', 'oceania'] as ContinentId[]).map((id) => {
-      const countries = zoneCityCountries(world, { entityIds: world.countries.filter((c) => c.continent === id).map((c) => c.id) }, cards);
-      return {
-        id,
-        label: CONTINENT_LABELS[id],
-        acquired: countries.reduce((n, c) => n + c.acquired, 0),
-        total: countries.reduce((n, c) => n + c.total, 0),
-        seals: countries.filter((c) => c.seal).length,
-        countries,
-      };
-    }),
-    speed,
-    upcoming,
-    weak,
-  };
+// --- Mes chiffres précis -----------------------------------------------------------------------
+
+export interface CapitalPrecision {
+  zone: Zone;
+  /** Moyenne des écarts de la zone (km). */
+  averageKm: number;
+  /** Nombre de capitales de la zone. */
+  total: number;
+  /** Capitales déjà placées, de la mieux à la moins bien placée. */
+  capitals: Array<{ entityId: string; km: number }>;
+}
+
+/** Précision des capitales placées : le Monde, puis chaque région où j'ai joué. */
+export function capitalPrecision(world: WorldData, zones: Zone[], reviews: ReviewRecord[]): CapitalPrecision[] {
+  const distances = new Map<string, number[]>();
+  const placed = reviews
+    .filter((r) => r.skill === 'locate-capital' && r.firstAttempt && r.distanceKm !== undefined)
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+  for (const review of placed) distances.set(review.entityId, [...(distances.get(review.entityId) ?? []), review.distanceKm!]);
+  return [...zones.filter((zone) => zone.kind === 'world'), ...regionsOf(zones)].flatMap((zone) => {
+    const ids = itemIds(world, 'locate-capital', zone.entityIds);
+    const capitals = ids
+      .filter((id) => distances.has(id))
+      .map((entityId) => ({ entityId, km: mean(distances.get(entityId)!.slice(-PLACEMENTS_KEPT))! }))
+      .sort((a, b) => a.km - b.km);
+    const averageKm = mean(capitals.map((c) => c.km));
+    return averageKm === null ? [] : [{ zone, averageKm, total: ids.length, capitals }];
+  });
+}
+
+export interface ResponseTime {
+  exercise: ExerciseId;
+  /** Temps médian des 30 derniers jours (ms). */
+  ms: number;
+  /** Temps médian des 30 jours d'avant (null si je n'y ai pas joué). */
+  previousMs: number | null;
+  /** Par région, de la plus rapide à la plus lente. */
+  regions: Array<{ zone: Zone; ms: number }>;
+}
+
+/** Temps de réponse par exercice : premières réponses justes, sans indice. Médiane, pour ignorer les interruptions. */
+export function responseTimes(world: WorldData, zones: Zone[], reviews: ReviewRecord[], now: Date): ResponseTime[] {
+  const since = startOfDay(now, -RECENT_DAYS);
+  const before = startOfDay(now, -2 * RECENT_DAYS);
+  const useful = reviews.filter((r) => r.firstAttempt && r.correct && !r.usedHint && r.at >= before);
+  return (Object.keys(EXERCISES) as ExerciseId[]).flatMap((exercise) => {
+    const mine = useful.filter((r) => exerciseOfReview(r) === exercise);
+    const recent = mine.filter((r) => r.at >= since);
+    const ms = median(recent.map((r) => r.responseMs));
+    if (ms === null) return [];
+    const regions = regionsOf(zones)
+      .flatMap((zone) => {
+        const value = median(recent.filter((r) => itemCountry(world, r.entityId)?.continent === zone.id).map((r) => r.responseMs));
+        return value === null ? [] : [{ zone, ms: value }];
+      })
+      .sort((a, b) => a.ms - b.ms);
+    return [{ exercise, ms, previousMs: median(mine.filter((r) => r.at < since).map((r) => r.responseMs)), regions }];
+  });
 }
