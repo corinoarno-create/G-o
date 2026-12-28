@@ -224,6 +224,18 @@
   fill: var(--map-selected);
 }
 
+/* Contour seul : la couleur de la carte des populations reste visible. */
+.map-entity.is-picked {
+  stroke: var(--ink);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.map-marker.is-picked .map-marker__dot {
+  stroke-width: 3px;
+}
+
 .map-entity.is-target {
   fill: var(--map-target);
 }
@@ -423,6 +435,24 @@
 .map-place.is-capital .map-place__label {
   fill: var(--ink);
   font-weight: 800;
+}
+
+/* Chiffres écrits sur les pays (carte des populations) */
+.map-value {
+  pointer-events: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: var(--paper-light);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  fill: var(--ink);
+  font: 800 13px var(--font-body);
+}
+
+.map-value.is-light {
+  stroke: none;
+  fill: #fff;
 }
 
 .map-label {

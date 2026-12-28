@@ -65,6 +65,9 @@ export const MAP_SETTINGS = {
   magnifyFactor: 4,
   /** Lieux (carte libre) : en dessous de tant de km par pixel, on écrit le nom des capitales, puis des villes. */
   placeLabelKmPerPx: { capital: 12, city: 5 },
+  /** Chiffres sur les pays : à partir de cette taille du pays (px), ou de ce zoom (km par pixel) pour les plus petits. */
+  valueMinSize: 26,
+  valueKmPerPx: 1.5,
 };
 
 const KM_PER_DEGREE = 111.195;
@@ -101,7 +104,8 @@ export interface MapLine {
   label?: string;
 }
 
-export type HighlightKind = 'selected' | 'target' | 'correct' | 'wrong';
+/** picked : simple contour, qui laisse voir la couleur imposée (carte des populations). */
+export type HighlightKind = 'selected' | 'picked' | 'target' | 'correct' | 'wrong';
 
 /** Repère ponctuel sur la carte : point cliqué, bonne position d'une capitale… */
 export interface MapPin {
@@ -124,6 +128,16 @@ export interface MapPlace {
   lonLat: [number, number];
   name: string;
   kind: 'city' | 'capital';
+}
+
+/** Chiffre écrit sur un pays (population), taille constante à l'écran. */
+export interface MapValue {
+  entityId: string;
+  text: string;
+  /** Écrit en blanc (pays foncé). */
+  light: boolean;
+  /** first : toujours affiché ; always : même sur un petit pays ; fit : quand le pays est assez grand à l'écran. */
+  show: 'first' | 'always' | 'fit';
 }
 
 export interface MapPick {
@@ -185,6 +199,8 @@ export class WorldMap {
   private geometryTranslate: [number, number] = [0, 0];
   /** Surface (px², à l'échelle des tracés) de chaque entité. */
   private readonly geometryAreas = new Map<string, number>();
+  /** Taille des terres principales, dans l'échelle des tracés (voir mainSize). */
+  private readonly mainSizes = new Map<string, number>();
   private width = 0;
   private height = 0;
   private zone: Zone | null = null;
@@ -202,6 +218,8 @@ export class WorldMap {
   /** Lieux cliquables (villes, capitales) de la carte libre. */
   private readonly placeLayer: SVGGElement;
   private places: Array<{ place: MapPlace; element: SVGGElement; label: SVGTextElement; base: [number, number] | null }> = [];
+  private readonly valueLayer: SVGGElement;
+  private values: Array<{ value: MapValue; element: SVGTextElement; anchor: [number, number]; base: [number, number] | null; size: number }> = [];
   private lineCount = 0;
   /** Emprise (lon/lat) de chaque entité, pour ne mesurer la distance qu'aux pays proches d'un clic. */
   private geoBoxes: Map<string, [[number, number], [number, number]]> | null = null;
@@ -232,6 +250,8 @@ export class WorldMap {
     this.pinLayer.setAttribute('class', 'map-pins');
     this.placeLayer = this.overlaySvg.appendChild(document.createElementNS(SVG_NS, 'g'));
     this.placeLayer.setAttribute('class', 'map-places');
+    this.valueLayer = this.overlaySvg.appendChild(document.createElementNS(SVG_NS, 'g'));
+    this.valueLayer.setAttribute('class', 'map-values');
     this.labelLayer = this.overlaySvg.appendChild(document.createElementNS(SVG_NS, 'g'));
     this.labelLayer.setAttribute('class', 'map-labels');
     container.appendChild(this.element);
@@ -249,6 +269,7 @@ export class WorldMap {
         this.updateLines();
         this.updateLabels();
         this.updatePlaces();
+        this.updateValues();
       })
       .on('end', () => {
         // Le mouvement est fini : on redessine nettement, sauf si un autre geste suit aussitôt.
@@ -613,6 +634,7 @@ export class WorldMap {
     for (const shape of this.world.neutral) addPath(this.path(shape), 'map-neutral');
     this.shapes.clear();
     this.geometryAreas.clear();
+    this.mainSizes.clear();
     for (const [id, shape] of this.world.shapes) {
       // Couleur d'aquarelle du continent (voir map.css).
       const continent = this.world.byId.get(id)?.continent;
@@ -697,11 +719,71 @@ export class WorldMap {
     }
   }
 
+  /** Écrit un chiffre sur des pays (carte des populations). Liste vide : aucun. */
+  setValues(values: MapValue[]): void {
+    this.valueLayer.replaceChildren();
+    this.values = values.flatMap((value) => {
+      const anchor = this.world.byId.get(value.entityId)?.anchor;
+      if (!anchor) return [];
+      const element = document.createElementNS(SVG_NS, 'text');
+      element.textContent = value.text;
+      this.valueLayer.appendChild(element);
+      return [{ value, element, anchor: anchor as [number, number], base: null, size: 0 }];
+    });
+    this.projectPins();
+  }
+
+  /** Taille (px, avant zoom) des terres principales d'un pays. Les surfaces sont gardées tant que les tracés le sont. */
+  private mainSize(id: string): number {
+    let size = this.mainSizes.get(id);
+    if (size === undefined) {
+      const shape = this.world.mainShapes.get(id);
+      // La projection peut déjà différer de celle des tracés : on ramène à leur échelle.
+      size = shape ? (Math.sqrt(this.path.area(shape)) * this.geometryScale) / this.projection.scale() : 0;
+      this.mainSizes.set(id, size);
+    }
+    return size * this.layout.k;
+  }
+
+  /** Les chiffres suivent la carte. Ils ne se chevauchent jamais : le pays touché, puis les plus grands, passent d'abord. */
+  private updateValues(): void {
+    if (this.values.length === 0) return;
+    const { k } = this.transform;
+    const zoomedIn = 6371 / (this.projection.scale() * k) <= MAP_SETTINGS.valueKmPerPx;
+    const rank = { first: 0, always: 1, fit: 1 };
+    const sorted = [...this.values].sort((a, b) => rank[a.value.show] - rank[b.value.show] || b.size - a.size);
+    const placed: Array<{ x: number; y: number; width: number }> = [];
+    for (const { value, element, base, size } of sorted) {
+      const fits = size * k >= MAP_SETTINGS.valueMinSize;
+      let visible = base !== null && (fits || zoomedIn || value.show !== 'fit');
+      if (base && visible) {
+        const [px, py] = this.transform.apply(base);
+        // Sur un pays trop petit, le chiffre se place au-dessus, pour ne pas le cacher.
+        const x = px;
+        const y = fits ? py : py - 13;
+        const width = value.text.length * 7.5 + 4;
+        visible = value.show === 'first' || !placed.some((other) => Math.abs(other.x - x) < (other.width + width) / 2 && Math.abs(other.y - y) < 15);
+        if (visible) {
+          placed.push({ x, y, width });
+          element.setAttribute('x', x.toFixed(1));
+          element.setAttribute('y', y.toFixed(1));
+          element.setAttribute('class', `map-value ${fits && value.light ? 'is-light' : ''}`);
+        }
+      }
+      element.style.display = visible ? '' : 'none';
+    }
+  }
+
   private projectPins(): void {
     for (const entry of this.pins) entry.base = this.projection(entry.pin.lonLat);
     for (const entry of this.labels) entry.base = this.projection(entry.label.lonLat);
     for (const entry of this.places) entry.base = this.projection(entry.place.lonLat);
+    for (const entry of this.values) {
+      entry.base = this.projection(entry.anchor);
+      entry.size = this.mainSize(entry.value.entityId);
+    }
     this.updatePlaces();
+    this.updateValues();
     this.updatePins();
     this.updateLines();
     this.updateLabels();
@@ -803,11 +885,13 @@ export class WorldMap {
     const marker = this.markers.get(id);
     marker?.element.setAttribute('class', classes(marker.small ? 'map-marker is-small' : 'map-marker'));
     // Couleur imposée (carte de conquête), sauf si une mise en évidence la remplace.
-    const fill = this.fills.get(id);
+    const fill = kind && kind !== 'picked' ? undefined : this.fills.get(id);
+    const dot = marker?.element.querySelector<SVGCircleElement>('.map-marker__dot');
+    if (dot) dot.style.fill = fill?.color ?? '';
     for (const shape of this.shapes.get(id) ?? []) {
       shape.setAttribute('class', classes('map-entity'));
-      shape.style.fill = fill && !kind ? fill.color : '';
-      shape.style.fillOpacity = fill && !kind ? String(fill.opacity) : '';
+      shape.style.fill = fill ? fill.color : '';
+      shape.style.fillOpacity = fill ? String(fill.opacity) : '';
     }
   }
 

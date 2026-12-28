@@ -134,9 +134,11 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
   const gameMode: GameMode = categoryOf(choice.category).mode;
   const mode = modeOf(choice);
   const exercise = EXERCISES[mode.exercise];
-  // Estimation (population) : ni révisions ni découverte, on joue seulement.
+  // Estimation (population) : pas de révisions ; on découvre les pays sur une carte colorée, à toucher.
   const scheduled = isScheduled(exercise.skill);
-  const tab = scheduled ? choice.tab : 'play';
+  const populationMap = exercise.id === 'population';
+  const hasDiscovery = scheduled || populationMap;
+  const tab = hasDiscovery ? choice.tab : 'play';
   const content = !scheduled && choice.content === 'due' ? 'mix' : choice.content;
   // Villes : on apprend pays par pays (toujours pour Découvrir ; Jouer permet aussi toute la région).
   const cityMode = choice.category === 'cities';
@@ -210,7 +212,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
     onPlay({ kind: 'questions', title: `Défi · ${draw.title}`, zone, questions: draw.questions, challenge: draw });
   };
   const discover = () => {
-    if (counts.fresh === 0) return;
+    if (counts.fresh === 0 && !populationMap) return;
     void remember(choice);
     onPlay({ kind: 'discovery', exercise: mode.exercise, zone });
   };
@@ -407,7 +409,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
           </>
         )}
 
-        {scheduled && <div class="zone__tabs" role="tablist" aria-label="Jouer ou découvrir">
+        {hasDiscovery && <div class="zone__tabs" role="tablist" aria-label="Jouer ou découvrir">
           <button
             type="button"
             role="tab"
@@ -425,7 +427,7 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
             onClick={() => update({ tab: 'discover' })}
           >
             Découvrir
-            {counts.fresh > 0 && <span class="zone__badge">{counts.fresh}</span>}
+            {scheduled && counts.fresh > 0 && <span class="zone__badge">{counts.fresh}</span>}
           </button>
         </div>}
 
@@ -488,7 +490,15 @@ export function ZoneSheet({ world, zones, tileId, cards, fills, layout, onPlay, 
           </div>
         ) : (
           <div role="tabpanel" class="zone__panel">
-            {counts.fresh > 0 ? (
+            {populationMap ? (
+              <>
+                <p class="zone__discover">Une carte colorée, du moins peuplé au plus peuplé. Devine, puis touche un pays pour voir son chiffre.</p>
+                <p class="zone__help">Rien n’est noté : prends ton temps, compare les voisins, puis lance une manche.</p>
+                <button type="button" class="btn btn--gold btn--big zone__go" onClick={discover}>
+                  Ouvrir la carte
+                </button>
+              </>
+            ) : counts.fresh > 0 ? (
               <>
                 <p class="zone__discover">
                   <strong>

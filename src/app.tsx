@@ -7,8 +7,9 @@ import { prepareGame, type GameRequest, type PreparedGame } from './game/start.t
 import { HomeScreen } from './home/HomeScreen.tsx';
 import { DiscoveryScreen } from './discovery/DiscoveryScreen.tsx';
 import { prepareDiscovery, type PreparedDiscovery } from './discovery/start.ts';
-import { buildZones } from './map/zones.ts';
+import { buildZones, type Zone } from './map/zones.ts';
 import { CreditsScreen } from './credits/CreditsScreen.tsx';
+import { PopulationDiscovery } from './population/PopulationDiscovery.tsx';
 import { ProgressScreen } from './progress/ProgressScreen.tsx';
 import { PwaNotices } from './pwa/PwaNotices.tsx';
 import { Sandbox } from './sandbox/Sandbox.tsx';
@@ -26,6 +27,7 @@ type Screen =
   | { kind: 'credits' }
   | { kind: 'loading' }
   | { kind: 'discover'; discovery: PreparedDiscovery }
+  | { kind: 'population'; zone: Zone }
   | { kind: 'game'; game: PreparedGame }
   | { kind: 'end'; game: PreparedGame; summary: SessionSummary; notice?: string; times?: FinishedRun }
   | { kind: 'challenge'; id: string; justPlayed?: boolean }
@@ -65,6 +67,11 @@ export function App() {
 
   const home = () => setScreen({ kind: 'home' });
   const play = (request: GameRequest) => {
+    // Populations : on découvre en touchant la carte colorée, sans rien mémoriser.
+    if (request.kind === 'discovery' && request.exercise === 'population') {
+      setScreen({ kind: 'population', zone: request.zone });
+      return;
+    }
     setScreen({ kind: 'loading' });
     if (request.kind === 'discovery') {
       prepareDiscovery(world, request)
@@ -118,6 +125,17 @@ export function App() {
                 restart: discovery.request,
               })
             }
+            onQuit={home}
+          />
+        );
+      }
+      case 'population': {
+        const { zone } = screen;
+        return (
+          <PopulationDiscovery
+            world={world}
+            zone={zone}
+            onPlay={() => play({ kind: 'builder', exercise: 'population', zone, count: 10, content: 'mix' })}
             onQuit={home}
           />
         );

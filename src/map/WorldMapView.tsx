@@ -11,6 +11,7 @@ import {
   type MapPick,
   type MapPin,
   type MapPlace,
+  type MapValue,
 } from './world-map.ts';
 import type { Zone } from './zones.ts';
 import './map.css';
@@ -41,6 +42,8 @@ interface Props {
   focusIds?: string[] | null;
   /** Lieux cliquables (villes, capitales) de la carte libre. */
   places?: MapPlace[];
+  /** Chiffres écrits sur les pays (population). */
+  values?: MapValue[];
   /** Donne accès au moteur de carte pour les commandes ponctuelles (cadrer, recentrer). */
   onReady?: (map: WorldMap | null) => void;
 }
@@ -61,6 +64,7 @@ export function WorldMapView({
   focusIds,
   markerIds,
   places,
+  values,
   onReady,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -98,6 +102,7 @@ export function WorldMapView({
   useEffect(() => mapRef.current?.setFills(fills ?? new Map()), [world, zone, fills]);
   useEffect(() => mapRef.current?.setMarkerFilter(markerIds ?? null), [world, zone, markerIds?.join(',')]);
   useEffect(() => mapRef.current?.setPlaces(places ?? []), [world, zone, places]);
+  useEffect(() => mapRef.current?.setValues(values ?? []), [world, zone, values]);
   useEffect(() => {
     if (focusIds?.length) mapRef.current?.flyTo(focusIds, undefined, [], 800);
   }, [focusIds]);

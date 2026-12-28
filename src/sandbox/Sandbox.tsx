@@ -1,6 +1,7 @@
 // Carte à explorer : choisir une zone, toucher un pays pour voir sa fiche,
 // et composer une manche avec le constructeur de session. La case « Villes » montre les villes et les capitales :
-// toucher une ville ouvre sa fiche (réglage `exploreCities`, décoché par défaut).
+// toucher une ville ouvre sa fiche (réglage `exploreCities`, décoché par défaut). La case « Population » colore les
+// pays de la zone selon leur population, avec le chiffre arrondi (réglage `explorePopulation`) ; une case à la fois.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { cardKey, MASTERY_LABELS, masteryOf } from '../engine/srs.ts';
 import { loadCards } from '../game/start.ts';
@@ -14,6 +15,8 @@ import type { HighlightKind, MapInsets, MapPick, MapPin, MapPlace } from '../map
 import { WorldMapView } from '../map/WorldMapView.tsx';
 import { buildZones } from '../map/zones.ts';
 import type { GameRequest } from '../game/start.ts';
+import { populationFills, populationText, populationValues } from '../population/population-map.ts';
+import { PopulationLegend } from '../population/PopulationLegend.tsx';
 import { SessionBuilder } from '../builder/SessionBuilder.tsx';
 import './sandbox.css';
 
@@ -42,20 +45,28 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
   const [insets, setInsets] = useState<MapInsets>({ top: 0, bottom: 0 });
   // Villes et capitales sur la carte (réglage retenu), et mes cartes mémoire pour la fiche d'une ville.
   const [showCities, setShowCities] = useState(false);
+  const [showPopulation, setShowPopulation] = useState(false);
   const [cards, setCards] = useState<Map<string, CardRecord> | null>(null);
   useEffect(() => {
     void progressDb()
-      .then((db) => getSetting(db, 'exploreCities', false))
-      .then(setShowCities);
+      .then(async (db) => {
+        const population = await getSetting(db, 'explorePopulation', false);
+        setShowPopulation(population);
+        setShowCities(!population && (await getSetting(db, 'exploreCities', false)));
+      });
   }, []);
   useEffect(() => {
     if (showCities && !cards) void loadCards().then(setCards);
   }, [showCities]);
-  const toggleCities = () => {
-    const value = !showCities;
-    setShowCities(value);
-    if (!value && pick?.placeId) setPick(null);
-    void progressDb().then((db) => putSetting(db, 'exploreCities', value));
+  // Villes ou population, pas les deux : les points et les chiffres se gêneraient.
+  const show = (cities: boolean, population: boolean) => {
+    setShowCities(cities);
+    setShowPopulation(population);
+    if (!cities && pick?.placeId) setPick(null);
+    void progressDb().then(async (db) => {
+      await putSetting(db, 'exploreCities', cities);
+      await putSetting(db, 'explorePopulation', population);
+    });
   };
   const places = useMemo<MapPlace[]>(() => {
     if (!showCities) return [];
@@ -77,7 +88,8 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
     const area = mapAreaRef.current;
     const panel = builderRef.current;
     if (!builderOpen || !area || !panel) {
-      setInsets({ top: 0, bottom: 0 });
+      // La légende des populations est posée en haut de la carte.
+      setInsets({ top: showPopulation ? 60 : 0, bottom: 0 });
       return undefined;
     }
     const measure = () => {
@@ -95,15 +107,20 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
     observer.observe(area);
     observer.observe(panel); // le panneau grandit quand les favoris arrivent
     return () => observer.disconnect();
-  }, [builderOpen]);
+  }, [builderOpen, showPopulation]);
   const [focusIds, setFocusIds] = useState<string[] | null>(null);
   const zone = zones.find((z) => z.id === zoneId) ?? zones[0]!;
 
   const city = pick?.placeId ? world.cityById.get(pick.placeId) : undefined;
   const entity = city ? world.byId.get(city.country) : pick?.entityId ? world.byId.get(pick.entityId) : undefined;
   const highlights = useMemo(
-    () => new Map<string, HighlightKind>(entity && !city ? [[entity.id, 'selected']] : []),
-    [entity, city],
+    () => new Map<string, HighlightKind>(entity && !city ? [[entity.id, showPopulation ? 'picked' : 'selected']] : []),
+    [entity, city, showPopulation],
+  );
+  const fills = useMemo(() => (showPopulation ? populationFills(world, zone.entityIds) : undefined), [showPopulation, world, zone]);
+  const values = useMemo(
+    () => (showPopulation ? populationValues(world, zone.entityIds, entity?.id ?? null) : undefined),
+    [showPopulation, world, zone, entity],
   );
   const cityPins = useMemo<MapPin[]>(() => (city ? [{ lonLat: [city.lon, city.lat], kind: 'target' }] : []), [city]);
   const levelOf = (id: string, skill: 'locate-city' | 'name-city') => {
@@ -138,7 +155,10 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
         </label>
         <span class="sandbox__count">{zone.entityIds.length} entités</span>
         <label class="sandbox__toggle" title="Villes et capitales : touche une ville pour ouvrir sa fiche">
-          <input type="checkbox" checked={showCities} onChange={toggleCities} /> Villes
+          <input type="checkbox" checked={showCities} onChange={() => show(!showCities, false)} /> Villes
+        </label>
+        <label class="sandbox__toggle" title="Colore les pays selon leur population, avec le chiffre en millions">
+          <input type="checkbox" checked={showPopulation} onChange={() => show(false, !showPopulation)} /> Population
         </label>
         <button type="button" class="btn btn--terracotta sandbox__play" onClick={() => setBuilderOpen(true)}>
           Jouer
@@ -155,7 +175,10 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
           focusIds={focusIds}
           places={places}
           pins={cityPins}
+          fills={fills}
+          values={values}
         />
+        {showPopulation && !builderOpen && <PopulationLegend />}
       </main>
 
       {builderOpen && (
@@ -174,7 +197,7 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
       <aside class="sandbox__card paper-card tilt-left" aria-live="polite" hidden={builderOpen}>
         <span class="tape tape--right tape--teal" />
         {!pick && (
-          <p class="sandbox__hint hand">{showCities ? 'Touche un pays ou une ville pour ouvrir sa fiche.' : 'Touche un pays pour ouvrir sa page du carnet.'}</p>
+          <p class="sandbox__hint hand">{showPopulation ? 'Plus c’est foncé, plus il y a d’habitants. Zoome pour voir les petits pays.' : showCities ? 'Touche un pays ou une ville pour ouvrir sa fiche.' : 'Touche un pays pour ouvrir sa page du carnet.'}</p>
         )}
         {city && entity && (
           <>
@@ -242,7 +265,7 @@ export function Sandbox({ world, zoneId, onZoneChange, onPlay, onHome, initialBu
                 {sovereign && ` (${sovereign.name})`}
               </dd>
               <dt>Population</dt>
-              <dd>{entity.population === null ? '—' : entity.population.toLocaleString('fr-FR')}</dd>
+              <dd>{entity.population === null ? '—' : showPopulation ? populationText(entity.population) : entity.population.toLocaleString('fr-FR')}</dd>
               {pick?.lonLat && (
                 <>
                   <dt>Point touché</dt>
